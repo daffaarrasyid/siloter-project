@@ -10,7 +10,6 @@ import {
   Layers,
   BarChart3,
   Users,
-  Settings,
 } from "lucide-react";
 
 interface SidebarProps {
@@ -57,18 +56,13 @@ export function Sidebar({ pendingCount = 0 }: SidebarProps) {
       href: "/users",
       icon: Users,
     },
-    {
-      label: "Pengaturan Sistem",
-      href: "/onboarding",
-      icon: Settings,
-    },
   ];
 
   return (
     <aside className="w-64 bg-white border-r border-slate-200/90 flex flex-col justify-between p-5 select-none shrink-0 z-20">
       <div>
-        {/* Logo & Brand Header */}
-        <div className="flex items-center gap-2.5 mb-8 px-1">
+        {/* Logo & Brand Header (Rata Tengah) */}
+        <div className="flex items-center justify-center gap-2.5 mb-8 py-1">
           <div className="relative w-7 h-7 flex items-center justify-center">
             <Image
               src="/logo.svg"
@@ -79,7 +73,7 @@ export function Sidebar({ pendingCount = 0 }: SidebarProps) {
               priority
             />
           </div>
-          <span className="text-xl font-bold tracking-tight text-slate-900">
+          <span className="text-xl font-semibold tracking-tight text-slate-900">
             SILOTER
           </span>
         </div>
@@ -142,7 +136,7 @@ export function Sidebar({ pendingCount = 0 }: SidebarProps) {
                   href={item.href}
                   className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl font-semibold text-xs transition-colors ${
                     active
-                      ? "bg-blue-600 text-white font-bold shadow-xs"
+                      ? "bg-blue-600 text-white font-semibold shadow-xs"
                       : "text-slate-600 hover:bg-slate-100"
                   }`}
                 >

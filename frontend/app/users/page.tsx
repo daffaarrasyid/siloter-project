@@ -34,6 +34,7 @@ import {
   ClipboardCheck,
 } from "lucide-react";
 import { toast } from "sonner";
+import { GlideSelect } from "@/components/ui/glide-select";
 
 interface Personnel {
   id: string;
@@ -613,7 +614,7 @@ export default function UsersPage() {
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
               <div className="flex items-center gap-2.5">
-                <h1 className="text-2xl md:text-3xl font-bold text-slate-900 tracking-tight">
+                <h1 className="text-2xl md:text-3xl font-semibold text-slate-900 tracking-tight">
                   Manajemen Pengguna
                 </h1>
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
@@ -646,84 +647,68 @@ export default function UsersPage() {
             </div>
           </div>
           {/* =====================================================================
-              4 KPI STATS CARDS (MATCHING MOCKUP)
+              4 KPI STATS CARDS (MATCHING COMMAND CENTER HARMONY)
               ===================================================================== */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {/* Card 1: Total Personel */}
-            <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs flex items-center justify-between">
-              <div>
-                <span className="text-xs font-semibold text-slate-500 block">
-                  Total Personel
-                </span>
-                <span className="text-3xl font-bold text-slate-900 mt-1 block">
-                  {stats.totalPersonnel}
-                </span>
-                <span className="text-[11px] text-slate-400 font-medium mt-1 block">
-                  Terdaftar di sistem
-                </span>
-              </div>
-              <div className="w-12 h-12 rounded-xl bg-indigo-50 flex items-center justify-center text-indigo-600">
-                <Users className="w-6 h-6" />
-              </div>
+            <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
+              <span className="text-xs font-semibold text-slate-500 block">
+                Total Personel
+              </span>
+              <span className="text-3xl font-semibold text-slate-900 mt-1 block">
+                {stats.totalPersonnel}
+              </span>
+              <span className="text-[11px] text-slate-400 font-medium mt-1 block">
+                Terdaftar di sistem
+              </span>
+              <Users className="absolute -bottom-2 -right-2 w-20 h-20 text-indigo-500/50 pointer-events-none" />
             </div>
 
             {/* Card 2: Petugas Lapangan */}
-            <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs flex items-center justify-between">
-              <div>
-                <span className="text-xs font-semibold text-slate-500 block">
-                  Petugas Lapangan
+            <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
+              <span className="text-xs font-semibold text-slate-500 block">
+                Petugas Lapangan
+              </span>
+              <div className="flex items-center gap-2 mt-1">
+                <span className="text-3xl font-semibold text-slate-900">
+                  {stats.fieldOfficers}
                 </span>
-                <div className="flex items-center gap-2 mt-1">
-                  <span className="text-3xl font-bold text-slate-900">
-                    {stats.fieldOfficers}
-                  </span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-600 border border-blue-100">
-                    Online
-                  </span>
-                </div>
-                <span className="text-[11px] text-slate-400 font-medium mt-1 block">
-                  Patroli pos &amp; URC
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-600 border border-blue-100">
+                  Online
                 </span>
               </div>
-              <div className="w-12 h-12 rounded-xl bg-blue-50 flex items-center justify-center text-blue-600">
-                <Radio className="w-6 h-6" />
-              </div>
+              <span className="text-[11px] text-slate-400 font-medium mt-1 block">
+                Patroli pos &amp; URC
+              </span>
+              <Radio className="absolute -bottom-2 -right-2 w-20 h-20 text-blue-500/50 pointer-events-none" />
             </div>
 
             {/* Card 3: Admin Sistem */}
-            <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs flex items-center justify-between">
-              <div>
-                <span className="text-xs font-semibold text-slate-500 block">
-                  Admin Sistem
-                </span>
-                <span className="text-3xl font-bold text-slate-900 mt-1 block">
-                  {stats.admins}
-                </span>
-                <span className="text-[11px] text-slate-400 font-medium mt-1 block">
-                  Hak akses root &amp; config
-                </span>
-              </div>
-              <div className="w-12 h-12 rounded-xl bg-indigo-50 flex items-center justify-center text-indigo-600">
-                <KeyRound className="w-6 h-6" />
-              </div>
+            <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
+              <span className="text-xs font-semibold text-slate-500 block">
+                Admin Sistem
+              </span>
+              <span className="text-3xl font-semibold text-slate-900 mt-1 block">
+                {stats.admins}
+              </span>
+              <span className="text-[11px] text-slate-400 font-medium mt-1 block">
+                Hak akses root &amp; config
+              </span>
+              <KeyRound className="absolute -bottom-2 -right-2 w-20 h-20 text-indigo-500/50 pointer-events-none" />
             </div>
 
             {/* Card 4: Verifikator Ngetem */}
-            <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs flex items-center justify-between">
-              <div>
-                <span className="text-xs font-semibold text-slate-500 block">
-                  Verifikator Ngetem
-                </span>
-                <span className="text-3xl font-bold text-slate-900 mt-1 block">
-                  {stats.verifiers}
-                </span>
-                <span className="text-[11px] text-slate-400 font-medium mt-1 block">
-                  Validasi tilang elektronik
-                </span>
-              </div>
-              <div className="w-12 h-12 rounded-xl bg-teal-50 flex items-center justify-center text-teal-600">
-                <ClipboardCheck className="w-6 h-6" />
-              </div>
+            <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
+              <span className="text-xs font-semibold text-slate-500 block">
+                Verifikator Ngetem
+              </span>
+              <span className="text-3xl font-semibold text-slate-900 mt-1 block">
+                {stats.verifiers}
+              </span>
+              <span className="text-[11px] text-slate-400 font-medium mt-1 block">
+                Validasi tilang elektronik
+              </span>
+              <ShieldCheck className="absolute -bottom-2 -right-2 w-20 h-20 text-teal-500/50 pointer-events-none" />
             </div>
           </div>
 
@@ -755,39 +740,37 @@ export default function UsersPage() {
               )}
             </div>
 
-            {/* Dropdown Role */}
-            <div className="w-44">
-              <select
-                value={selectedRole}
-                onChange={(e) => {
-                  setSelectedRole(e.target.value);
-                  setCurrentPage(1);
-                }}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all cursor-pointer"
-              >
-                <option value="Semua Peran">Semua Peran</option>
-                <option value="Admin">Admin Utama / Sistem</option>
-                <option value="Operator">Operator CCTV</option>
-                <option value="Verifikator">Verifikator Tiket</option>
-                <option value="Teknisi">Teknisi Lapangan</option>
-              </select>
-            </div>
+            {/* Dropdown Role (Glide Select) */}
+            <GlideSelect
+              value={selectedRole}
+              onChange={(val) => {
+                setSelectedRole(val);
+                setCurrentPage(1);
+              }}
+              options={[
+                { value: "Semua Peran", label: "Semua Peran" },
+                { value: "Admin", label: "Admin Utama / Sistem", tag: "Admin" },
+                { value: "Operator", label: "Operator CCTV", tag: "Petugas" },
+                { value: "Verifikator", label: "Verifikator Tiket", tag: "Validasi" },
+                { value: "Teknisi", label: "Teknisi Lapangan", tag: "Support" },
+              ]}
+              size="md"
+            />
 
-            {/* Dropdown Status */}
-            <div className="w-40">
-              <select
-                value={selectedStatus}
-                onChange={(e) => {
-                  setSelectedStatus(e.target.value);
-                  setCurrentPage(1);
-                }}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all cursor-pointer"
-              >
-                <option value="Semua Status">Semua Status</option>
-                <option value="Aktif">Aktif</option>
-                <option value="Non-aktif">Non-aktif</option>
-              </select>
-            </div>
+            {/* Dropdown Status (Glide Select) */}
+            <GlideSelect
+              value={selectedStatus}
+              onChange={(val) => {
+                setSelectedStatus(val);
+                setCurrentPage(1);
+              }}
+              options={[
+                { value: "Semua Status", label: "Semua Status" },
+                { value: "Aktif", label: "Aktif", tag: "Online" },
+                { value: "Non-aktif", label: "Non-aktif", tag: "Offline" },
+              ]}
+              size="md"
+            />
 
             {/* Reset Button */}
             <button
@@ -839,20 +822,20 @@ export default function UsersPage() {
                         <td className="py-4 px-6">
                           <div className="flex items-center gap-3">
                             <div
-                              className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs shrink-0 shadow-xs ${
+                              className={`w-9 h-9 rounded-full flex items-center justify-center font-semibold text-xs shrink-0 shadow-xs ${
                                 person.avatar_bg || "bg-slate-800 text-white"
                               }`}
                             >
                               {getInitials(person.full_name)}
                             </div>
                             <div className="min-w-0">
-                              <p className="font-bold text-slate-900 group-hover:text-blue-600 transition-colors">
+                              <p className="font-semibold text-slate-900 group-hover:text-blue-600 transition-colors">
                                 {person.full_name}
                               </p>
                               <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mt-0.5">
                                 <span>NIP. {person.nip}</span>
                                 <span>•</span>
-                                <span className="text-slate-500 font-mono text-[10.5px]">
+                                <span className="text-slate-500 font-sans font-semibold text-[10.5px]">
                                   {person.email}
                                 </span>
                               </div>
@@ -958,21 +941,22 @@ export default function UsersPage() {
                   personel terdaftar
                 </p>
 
-                <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                <div className="flex items-center gap-2 text-xs text-slate-500">
                   <span>Tampilkan:</span>
-                  <select
-                    value={pageSize}
-                    onChange={(e) => {
-                      setPageSize(Number(e.target.value));
+                  <GlideSelect
+                    value={String(pageSize)}
+                    onChange={(val) => {
+                      setPageSize(Number(val));
                       setCurrentPage(1);
                     }}
-                    className="bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700 rounded-lg px-2 py-1 focus:outline-hidden cursor-pointer"
-                  >
-                    <option value={5}>5</option>
-                    <option value={10}>10</option>
-                    <option value={25}>25</option>
-                    <option value={50}>50</option>
-                  </select>
+                    options={[
+                      { value: "5", label: "5" },
+                      { value: "10", label: "10" },
+                      { value: "25", label: "25" },
+                      { value: "50", label: "50" },
+                    ]}
+                    size="sm"
+                  />
                   <span>per halaman</span>
                 </div>
               </div>
@@ -1029,7 +1013,7 @@ export default function UsersPage() {
           <div className="bg-white rounded-2xl max-w-lg w-full border border-slate-200 shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
             <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
               <div>
-                <h3 className="font-bold text-slate-900 text-base">
+                <h3 className="font-semibold text-slate-900 text-base">
                   Tambah Personel Baru
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
@@ -1047,7 +1031,7 @@ export default function UsersPage() {
 
             <form onSubmit={handleSaveAdd} className="p-6 space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Nama Lengkap &amp; Gelar *
                 </label>
                 <input
@@ -1064,7 +1048,7 @@ export default function UsersPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     NIP (18 Digit) *
                   </label>
                   <input
@@ -1075,12 +1059,12 @@ export default function UsersPage() {
                     onChange={(e) =>
                       setFormData({ ...formData, nip: e.target.value })
                     }
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-mono"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-sans font-semibold"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Email Kedinasan *
                   </label>
                   <input
@@ -1098,7 +1082,7 @@ export default function UsersPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Peran &amp; Hak Akses
                   </label>
                   <select
@@ -1117,7 +1101,7 @@ export default function UsersPage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Status Akun
                   </label>
                   <select
@@ -1137,7 +1121,7 @@ export default function UsersPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Penempatan / Titik Pantau
                 </label>
                 <select
@@ -1174,7 +1158,7 @@ export default function UsersPage() {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-colors"
+                  className="px-5 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-colors"
                 >
                   Simpan Personel
                 </button>
@@ -1192,7 +1176,7 @@ export default function UsersPage() {
           <div className="bg-white rounded-2xl max-w-lg w-full border border-slate-200 shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
             <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
               <div>
-                <h3 className="font-bold text-slate-900 text-base">
+                <h3 className="font-semibold text-slate-900 text-base">
                   Ubah Data Personel
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
@@ -1210,7 +1194,7 @@ export default function UsersPage() {
 
             <form onSubmit={handleSaveEdit} className="p-6 space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Nama Lengkap &amp; Gelar
                 </label>
                 <input
@@ -1226,7 +1210,7 @@ export default function UsersPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     NIP
                   </label>
                   <input
@@ -1236,12 +1220,12 @@ export default function UsersPage() {
                     onChange={(e) =>
                       setFormData({ ...formData, nip: e.target.value })
                     }
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-mono"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-sans font-semibold"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Email Kedinasan
                   </label>
                   <input
@@ -1258,7 +1242,7 @@ export default function UsersPage() {
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Peran &amp; Hak Akses
                   </label>
                   <select
@@ -1277,7 +1261,7 @@ export default function UsersPage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Status Akun
                   </label>
                   <select
@@ -1297,7 +1281,7 @@ export default function UsersPage() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Penempatan / Titik Pantau
                 </label>
                 <input
@@ -1320,7 +1304,7 @@ export default function UsersPage() {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-colors"
+                  className="px-5 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-colors"
                 >
                   Perbarui Data
                 </button>
@@ -1338,7 +1322,7 @@ export default function UsersPage() {
           <div className="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
             <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
               <div>
-                <h3 className="font-bold text-slate-900 text-base">
+                <h3 className="font-semibold text-slate-900 text-base">
                   Log Audit Pegawai
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
@@ -1358,7 +1342,7 @@ export default function UsersPage() {
               <div className="relative pl-6 space-y-4 before:absolute before:left-2 before:top-2 before:bottom-2 before:w-0.5 before:bg-slate-200">
                 <div className="relative">
                   <div className="absolute -left-6 top-1 w-2.5 h-2.5 rounded-full bg-blue-600 ring-4 ring-white" />
-                  <p className="text-xs font-bold text-slate-800">
+                  <p className="text-xs font-semibold text-slate-800">
                     Login Sesi Shift
                   </p>
                   <p className="text-[11px] text-slate-400 mt-0.5">
@@ -1368,7 +1352,7 @@ export default function UsersPage() {
 
                 <div className="relative">
                   <div className="absolute -left-6 top-1 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-4 ring-white" />
-                  <p className="text-xs font-bold text-slate-800">
+                  <p className="text-xs font-semibold text-slate-800">
                     Verifikasi Pelanggaran Ngetem
                   </p>
                   <p className="text-[11px] text-slate-400 mt-0.5">
@@ -1378,7 +1362,7 @@ export default function UsersPage() {
 
                 <div className="relative">
                   <div className="absolute -left-6 top-1 w-2.5 h-2.5 rounded-full bg-slate-300 ring-4 ring-white" />
-                  <p className="text-xs font-bold text-slate-800">
+                  <p className="text-xs font-semibold text-slate-800">
                     Pemeriksaan Monitoring CCTV
                   </p>
                   <p className="text-[11px] text-slate-400 mt-0.5">
@@ -1391,7 +1375,7 @@ export default function UsersPage() {
                 <button
                   type="button"
                   onClick={() => setIsHistoryModalOpen(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
                 >
                   Tutup
                 </button>

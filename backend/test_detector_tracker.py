@@ -22,15 +22,15 @@ def test_yolov8s_onnx_detector():
     assert status["is_fallback"] is False
     print("       Passed: YOLOv8s loaded exclusively from ONNX without fallback.")
 
-    print("[2/3] Testing rejection of deprecated models...")
-    success, msg = detector.switch_model("yolov26n")
-    print(f"       Switch request to yolov26n: success={success}, msg={msg}")
+    print("[2/3] Testing rejection of deprecated/unsupported models...")
+    success, msg = detector.switch_model("other_model")
+    print(f"       Switch request to other_model: success={success}, msg={msg}")
     assert success is False
     # Verify yolov8s remains active
     status2 = detector.get_status()
     assert status2["active_model"] == "YOLOv8s"
     assert status2["weight_filename"] == "yolov8s_siloter.onnx"
-    print("       Passed: Deprecated model switch cleanly rejected; YOLOv8s ONNX remains locked.")
+    print("       Passed: Model switch rejected; YOLOv8s ONNX remains exclusively locked.")
 
     print("[3/3] Testing detect_and_track on test frame with ByteTrack...")
     sample_video_path = backend_dir / "data_fallback" / "empang_sample.mp4"

@@ -159,18 +159,18 @@ export default function LoginPage() {
               />
             </div>
           ) : (
-            <div className="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center text-white shadow-sm font-black text-xl">
+            <div className="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center text-white shadow-sm font-semibold text-xl">
               S
             </div>
           )}
-          <span className="text-2xl font-bold tracking-tight text-slate-900">
+          <span className="text-2xl font-semibold tracking-tight text-slate-900">
             SILOTER
           </span>
         </div>
 
         {/* Headline Utama */}
         <div className="relative z-10 my-10 md:my-0">
-          <h1 className="text-3xl sm:text-4xl lg:text-[42px] font-bold text-slate-800 tracking-tight leading-[1.25]">
+          <h1 className="text-3xl sm:text-4xl lg:text-[42px] font-semibold text-slate-800 tracking-tight leading-[1.25]">
             Pantau angkot.<br />
             Jaga kelancaran.
           </h1>
@@ -179,7 +179,7 @@ export default function LoginPage() {
         {/* Subtitle Footer Kiri */}
         <div className="relative z-10 text-slate-600 text-sm sm:text-base">
           <p className="font-normal">Sistem pemantauan angkot ngetem</p>
-          <p className="font-bold text-slate-900">Kota Bogor</p>
+          <p className="font-semibold text-slate-900">Kota Bogor</p>
         </div>
       </div>
 
@@ -190,7 +190,7 @@ export default function LoginPage() {
         <div className="w-full max-w-[380px] flex flex-col">
           {/* Header Form */}
           <div className="mb-8">
-            <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+            <h2 className="text-2xl sm:text-3xl font-semibold text-slate-900 tracking-tight">
               Masuk
             </h2>
             <p className="text-sm text-slate-500 mt-1.5 font-normal">
@@ -308,7 +308,7 @@ export default function LoginPage() {
               <div className="p-2 rounded-full bg-blue-50">
                 <HelpCircle className="w-5 h-5" />
               </div>
-              <h3 className="text-lg font-bold text-slate-900">Bantuan Akses Akun</h3>
+              <h3 className="text-lg font-semibold text-slate-900">Bantuan Akses Akun</h3>
             </div>
             <p className="text-sm text-slate-600 leading-relaxed mb-4">
               Akun operator dan administrator diterbitkan secara resmi oleh Dishub Kota Bogor.

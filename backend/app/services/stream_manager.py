@@ -3,7 +3,7 @@ import logging
 from pathlib import Path
 import threading
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -442,7 +442,7 @@ class CameraStreamWorker:
                 camera_code=self.camera_code,
                 frame=frame,
                 detections=detections,
-                roi_polygon=self.roi_polygon,
+                roi_polygon=self.roi_polygon if self.is_configured else [],
                 threshold_seconds=self.threshold_seconds,
             )
 

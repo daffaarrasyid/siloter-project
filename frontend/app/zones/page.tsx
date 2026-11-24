@@ -12,6 +12,7 @@ import {
   Video,
   Sliders,
   CheckCircle2,
+  ShieldCheck,
   AlertTriangle,
   MapPin,
   Info,
@@ -21,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { RubberSegment } from "@/components/ui/rubber-segment";
 
 interface NormalizedPoint {
   x: number; // 0.0 - 1.0
@@ -471,7 +473,7 @@ export default function ZonesPage() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <div className="flex items-center gap-2.5">
-                <h1 className="text-2xl md:text-3xl font-bold text-slate-900 tracking-tight">
+                <h1 className="text-2xl md:text-3xl font-semibold text-slate-900 tracking-tight">
                   Zona &amp; Durasi Pemantauan
                 </h1>
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
@@ -494,26 +496,65 @@ export default function ZonesPage() {
             </div>
           </div>
 
-          {/* TAB PEMILIH KAMERA CCTV */}
-          <div className="flex items-center gap-2 border-b border-slate-200/80 pb-3 overflow-x-auto">
-            {CAMERAS.map((cam) => {
-              const isSelected = selectedCamera === cam.code;
-              return (
-                <button
-                  key={cam.code}
-                  type="button"
-                  onClick={() => setSelectedCamera(cam.code)}
-                  className={`px-4 py-2 rounded-xl text-xs font-semibold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
-                    isSelected
-                      ? "bg-blue-600 text-white shadow-xs font-bold"
-                      : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200/80"
-                  }`}
-                >
-                  <Video className={`w-3.5 h-3.5 ${isSelected ? "text-white" : "text-blue-600"}`} />
-                  <span>{cam.name}</span>
-                </button>
-              );
-            })}
+          {/* 3 STATS CARDS (MATCHING COMMAND CENTER HARMONY) */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
+              <span className="text-xs font-semibold text-slate-500 block">
+                CCTV Aktif Terpilih
+              </span>
+              <span className="text-xl font-semibold text-slate-900 mt-1 block truncate">
+                {currentCamera.dbName}
+              </span>
+              <span className="text-[11px] text-slate-400 font-medium mt-1 block">
+                Sektor {currentCamera.sub} • 1 FPS Throttled
+              </span>
+              <Video className="absolute -bottom-2 -right-2 w-20 h-20 text-blue-500/50 pointer-events-none" />
+            </div>
+
+            <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
+              <span className="text-xs font-semibold text-slate-500 block">
+                Status Zona ROI
+              </span>
+              <div className="flex items-baseline gap-2 mt-1">
+                <span className={`text-xl font-semibold ${isPolygonClosed ? "text-emerald-600" : "text-amber-500"}`}>
+                  {isPolygonClosed ? "Terkonfigurasi" : "Belum Ada Zona"}
+                </span>
+              </div>
+              <span className="text-[11px] text-slate-400 font-medium mt-1 block">
+                {points.length} Titik Simpul Terkunci
+              </span>
+              <ShieldCheck className="absolute -bottom-2 -right-2 w-20 h-20 text-emerald-500/50 pointer-events-none" />
+            </div>
+
+            <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
+              <span className="text-xs font-semibold text-slate-500 block">
+                Ambang Batas Toleransi
+              </span>
+              <div className="flex items-baseline gap-2 mt-1">
+                <span className="text-3xl font-semibold text-red-600">
+                  {thresholdSeconds}
+                </span>
+                <span className="text-xs font-medium text-slate-500">Detik</span>
+              </div>
+              <span className="text-[11px] text-slate-400 font-medium mt-1 block">
+                Batas wajar ngetem angkot
+              </span>
+              <Clock className="absolute -bottom-2 -right-2 w-20 h-20 text-amber-500/50 pointer-events-none" />
+            </div>
+          </div>
+
+          {/* TAB PEMILIH KAMERA CCTV (Rubber Segment) */}
+          <div className="border-b border-slate-200/80 pb-3 overflow-x-auto">
+            <RubberSegment
+              options={CAMERAS.map((cam) => ({
+                value: cam.code,
+                label: cam.name,
+                icon: <Video className="w-3.5 h-3.5" />,
+              }))}
+              value={selectedCamera}
+              onChange={(code) => setSelectedCamera(code)}
+              size="md"
+            />
           </div>
 
           {/* WORKSPACE AREA: KIRI (CANVAS INTERAKTIF) | KANAN (PANEL PENGATURAN) */}
@@ -643,7 +684,7 @@ export default function ZonesPage() {
                     </button>
                   </div>
 
-                  <span className="text-[11px] font-mono text-slate-400">
+                  <span className="text-[11px] font-sans font-semibold text-slate-400">
                     {points.length} Node Simpul {isPolygonClosed ? "(Tertutup)" : "(Terbuka)"}
                   </span>
                 </div>
@@ -656,7 +697,7 @@ export default function ZonesPage() {
               <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 space-y-4">
                 <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
                   <Clock className="w-4 h-4 text-blue-600" />
-                  <h2 className="text-xs font-bold uppercase tracking-wider text-slate-900">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-900">
                     Ambang Batas Waktu Ngetem
                   </h2>
                 </div>
@@ -664,7 +705,7 @@ export default function ZonesPage() {
                 <div className="space-y-3">
                   <div className="flex items-baseline justify-between">
                     <span className="text-xs text-slate-500">Toleransi Maksimal:</span>
-                    <span className="text-2xl font-mono font-black text-red-600">
+                    <span className="text-2xl font-sans font-semibold font-semibold text-red-600">
                       {thresholdSeconds} <span className="text-xs text-slate-400">Detik</span>
                     </span>
                   </div>
@@ -680,7 +721,7 @@ export default function ZonesPage() {
                     className="w-full accent-blue-600 cursor-pointer"
                   />
 
-                  <div className="flex justify-between text-[10px] font-mono text-slate-400">
+                  <div className="flex justify-between text-[10px] font-sans font-semibold text-slate-400">
                     <span>30s (Ketat)</span>
                     <span>60s (Standar BTM)</span>
                     <span>180s (Longgar)</span>
@@ -696,26 +737,26 @@ export default function ZonesPage() {
               <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 space-y-3">
                 <div className="flex items-center gap-2">
                   <Info className="w-4 h-4 text-amber-500" />
-                  <h3 className="text-xs font-bold text-slate-900">
+                  <h3 className="text-xs font-semibold text-slate-900">
                     Panduan Membuat Poligon
                   </h3>
                 </div>
 
                 <ul className="text-xs text-slate-600 space-y-2 leading-relaxed">
                   <li className="flex items-start gap-2">
-                    <span className="font-bold text-blue-600">1.</span>
+                    <span className="font-semibold text-blue-600">1.</span>
                     <span>Klik <strong>Buat Poligon Baru</strong> untuk mengaktifkan mode gambar.</span>
                   </li>
                   <li className="flex items-start gap-2">
-                    <span className="font-bold text-blue-600">2.</span>
+                    <span className="font-semibold text-blue-600">2.</span>
                     <span>Klik titik awal di bahu jalan $\rightarrow$ Titik 1 akan terkunci.</span>
                   </li>
                   <li className="flex items-start gap-2">
-                    <span className="font-bold text-blue-600">3.</span>
+                    <span className="font-semibold text-blue-600">3.</span>
                     <span>Gerakkan mouse untuk melihat garis panduan elastis, lalu klik titik-titik sudut berikutnya.</span>
                   </li>
                   <li className="flex items-start gap-2">
-                    <span className="font-bold text-blue-600">4.</span>
+                    <span className="font-semibold text-blue-600">4.</span>
                     <span>Klik kembali tepat ke <strong>Titik 1</strong> untuk mengunci dan menutup poligon.</span>
                   </li>
                 </ul>
@@ -727,7 +768,7 @@ export default function ZonesPage() {
                   type="button"
                   disabled={isSaving || (isDrawing && !isPolygonClosed)}
                   onClick={handleSaveConfig}
-                  className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold text-xs shadow-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold text-xs shadow-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Save className="w-4 h-4" />
                   <span>{isSaving ? "Menyimpan ke Backend..." : "Simpan Konfigurasi Zona ROI"}</span>

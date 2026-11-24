@@ -36,8 +36,13 @@ import {
   ChevronLeft,
   ChevronRight,
   Sparkles,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { toast } from "sonner";
+import { playAlertChime } from "@/lib/audio";
+import { GlideSelect } from "@/components/ui/glide-select";
+import { RubberSegment } from "@/components/ui/rubber-segment";
 
 interface VerificationItem {
   id: string;
@@ -278,6 +283,7 @@ export default function VerificationPage() {
                 : prev
             );
           } else if (data && data.event_id) {
+            playAlertChime();
             toast.error(
               `Pelanggaran Baru Masuk Antrean: ${data.vehicle_track_id} (${data.camera_name})`
             );
@@ -431,7 +437,7 @@ export default function VerificationPage() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <div className="flex items-center gap-2.5">
-                <h1 className="text-2xl md:text-3xl font-bold text-slate-900 tracking-tight">
+                <h1 className="text-2xl md:text-3xl font-semibold text-slate-900 tracking-tight">
                   Verifikasi Pelanggaran
                 </h1>
               </div>
@@ -442,46 +448,58 @@ export default function VerificationPage() {
           </div>
 
           {/* ===================================================================
-              BARIS 1: 3 KARTU KPI RINGKASAN
+              BARIS 1: 3 KARTU KPI RINGKASAN (MATCHING COMMAND CENTER HARMONY)
               =================================================================== */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {/* KPI 1: Terdeteksi Hari Ini */}
-            <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-2xs text-center flex flex-col justify-center items-center">
-              <span className="text-xs font-semibold text-slate-500 block mb-1">
+            <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
+              <span className="text-xs font-semibold text-slate-500 block">
                 Terdeteksi Hari Ini
               </span>
-              <div className="text-4xl font-bold text-slate-900 tracking-tight">
-                {kpiStats.totalToday}
+              <div className="flex items-baseline gap-2 mt-1">
+                <span className="text-3xl font-semibold text-slate-900">
+                  {kpiStats.totalToday}
+                </span>
+                <span className="text-xs font-medium text-slate-500">Kejadian</span>
               </div>
-              <span className="text-xs font-medium text-slate-500 mt-1">
-                Kejadian
+              <span className="text-[11px] text-slate-400 font-medium mt-1 block">
+                Total pantauan 3 CCTV BTM
               </span>
+              <FileText className="absolute -bottom-2 -right-2 w-20 h-20 text-slate-400/50 pointer-events-none" />
             </div>
 
-            {/* KPI 2: Pending Hari Ini (Amber Border) */}
-            <div className="bg-white rounded-2xl p-5 border-2 border-amber-300 shadow-2xs text-center flex flex-col justify-center items-center">
-              <span className="text-xs font-semibold text-slate-500 block mb-1">
-                Terdeteksi Hari Ini
+            {/* KPI 2: Pending Hari Ini */}
+            <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
+              <span className="text-xs font-semibold text-slate-500 block">
+                Menunggu Verifikasi
               </span>
-              <div className="text-4xl font-bold text-amber-500 tracking-tight">
-                {kpiStats.pendingToday}
+              <div className="flex items-baseline gap-2 mt-1">
+                <span className="text-3xl font-semibold text-amber-500">
+                  {kpiStats.pendingToday}
+                </span>
+                <span className="text-xs font-medium text-slate-500">Pending</span>
               </div>
-              <span className="text-xs font-semibold text-amber-600 mt-1">
-                Pending
+              <span className="text-[11px] text-amber-600 font-semibold mt-1 block">
+                Perlu tinjauan petugas lapangan
               </span>
+              <Clock className="absolute -bottom-2 -right-2 w-20 h-20 text-amber-500/50 pointer-events-none" />
             </div>
 
-            {/* KPI 3: Keyakinan AI (Akurasi Tinggi) */}
-            <div className="bg-white rounded-2xl p-5 border border-blue-200 shadow-2xs text-center flex flex-col justify-center items-center">
-              <span className="text-xs font-semibold text-slate-500 block mb-1">
+            {/* KPI 3: Keyakinan AI */}
+            <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
+              <span className="text-xs font-semibold text-slate-500 block">
                 Keyakinan AI
               </span>
-              <div className="text-4xl font-bold text-blue-600 tracking-tight">
-                {kpiStats.aiConfidencePercent}%
+              <div className="flex items-baseline gap-2 mt-1">
+                <span className="text-3xl font-semibold text-blue-600">
+                  {kpiStats.aiConfidencePercent}%
+                </span>
+                <span className="text-xs font-medium text-slate-500">Tinggi</span>
               </div>
-              <span className="text-xs font-semibold text-blue-600 mt-1">
-                Tinggi
+              <span className="text-[11px] text-slate-400 font-medium mt-1 block">
+                Model produksi YOLOv8s ONNX
               </span>
+              <ShieldCheck className="absolute -bottom-2 -right-2 w-20 h-20 text-blue-500/50 pointer-events-none" />
             </div>
           </div>
 
@@ -532,7 +550,7 @@ export default function VerificationPage() {
                       >
                         <div className="flex items-center justify-between mb-1.5">
                           <div className="flex items-center gap-1.5">
-                            <span className="font-mono font-bold text-xs text-slate-900 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                            <span className="font-sans font-semibold font-semibold text-xs text-slate-900 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
                               {it.trackId}
                             </span>
                           </div>
@@ -548,7 +566,7 @@ export default function VerificationPage() {
                             </span>
                           )}
                           {isPending && (
-                            <span className="text-[10px] font-mono text-slate-400">
+                            <span className="text-[10px] font-sans font-semibold text-slate-400">
                               {it.timeWib}
                             </span>
                           )}
@@ -629,10 +647,10 @@ export default function VerificationPage() {
               <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5">
                 <div className="flex items-center justify-between mb-2">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="text-lg font-black text-slate-900 tracking-tight font-mono">
+                    <h2 className="text-lg font-semibold text-slate-900 tracking-tight font-sans font-semibold">
                       {selectedItem.trackId}
                     </h2>
-                    <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 font-extrabold text-[10px] border border-blue-200 uppercase">
+                    <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 font-semibold text-[10px] border border-blue-200 uppercase">
                       {selectedItem.status === "Pending" ? "DALAM TINJAUAN" : selectedItem.status}
                     </span>
                   </div>
@@ -649,14 +667,14 @@ export default function VerificationPage() {
                       <AlertTriangle className="w-5 h-5" />
                     </div>
                     <div>
-                      <span className="text-[10px] font-extrabold text-red-600 uppercase tracking-wider block">
+                      <span className="text-[10px] font-semibold text-red-600 uppercase tracking-wider block">
                         DURASI NGETEM
                       </span>
                       <div className="flex items-baseline gap-2 mt-0.5">
-                        <span className="text-2xl font-black text-red-600">
+                        <span className="text-2xl font-semibold text-red-600">
                           {selectedItem.durationSeconds} Detik
                         </span>
-                        <span className="text-xs font-bold text-red-500">
+                        <span className="text-xs font-semibold text-red-500">
                           (+{(selectedItem.durationSeconds - selectedItem.thresholdSeconds).toFixed(1)}s Lewat Batas)
                         </span>
                       </div>
@@ -672,11 +690,11 @@ export default function VerificationPage() {
                 {/* 1. Bukti CCTV Penuh */}
                 <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-3.5 flex flex-col justify-between">
                   <div className="flex items-center justify-between mb-2 text-xs">
-                    <span className="font-bold text-slate-900 flex items-center gap-1.5">
+                    <span className="font-semibold text-slate-900 flex items-center gap-1.5">
                       <Video className="w-3.5 h-3.5 text-blue-600" />
                       Bukti CCTV
                     </span>
-                    <span className="text-[10px] font-mono text-slate-400">
+                    <span className="text-[10px] font-sans font-semibold text-slate-400">
                       CAM-01 &bull; 1920x1080 @ ~1 FPS
                     </span>
                   </div>
@@ -699,7 +717,7 @@ export default function VerificationPage() {
                   </div>
 
                   <div className="flex items-center justify-between text-[10px] text-slate-500 mt-2 pt-2 border-t border-slate-100">
-                    <span className="font-mono">Model: YOLOv8n ONNX (ByteTrack)</span>
+                    <span className="font-sans font-semibold">Model: YOLOv8s ONNX (ByteTrack)</span>
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
@@ -729,11 +747,11 @@ export default function VerificationPage() {
                     =============================================================== */}
                 <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-3.5 flex flex-col justify-between">
                   <div className="flex items-center justify-between mb-2 text-xs">
-                    <span className="font-bold text-slate-900 flex items-center gap-1.5">
+                    <span className="font-semibold text-slate-900 flex items-center gap-1.5">
                       <Car className="w-3.5 h-3.5 text-blue-600" />
                       DETAIL KENDARAAN (CROP BUKTI)
                     </span>
-                    <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-bold">
+                    <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-semibold">
                       Single-Class AI &bull; Conf {selectedItem.aiConfidence}%
                     </span>
                   </div>
@@ -741,7 +759,7 @@ export default function VerificationPage() {
                   {/* Crop Image Area */}
                   <div className="relative aspect-video rounded-xl overflow-hidden bg-slate-900 border border-slate-200 flex items-center justify-center">
                     <div className="text-center p-4">
-                      <div className="text-xs font-mono font-bold text-white bg-slate-800/90 px-3 py-1.5 rounded-lg border border-slate-700 inline-block mb-2">
+                      <div className="text-xs font-sans font-semibold font-semibold text-white bg-slate-800/90 px-3 py-1.5 rounded-lg border border-slate-700 inline-block mb-2">
                         {selectedItem.plateNumber}
                       </div>
                       <p className="text-[10px] text-slate-400">
@@ -754,7 +772,7 @@ export default function VerificationPage() {
                   <div className="mt-2 pt-2 border-t border-slate-100 text-[10px] text-slate-500">
                     <div className="flex items-center justify-between font-medium">
                       <span>Warna Bodi: Hijau Kota Bogor</span>
-                      <span className="text-blue-600 font-bold">Anchor Point di ROI: OK</span>
+                      <span className="text-blue-600 font-semibold">Anchor Point di ROI: OK</span>
                     </div>
                     <p className="text-[9.5px] text-slate-400 mt-0.5">
                       Pemeriksaan visual oleh operator Dishub sebelum penerbitan berita acara.
@@ -768,12 +786,12 @@ export default function VerificationPage() {
                   =============================================================== */}
               <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5">
                 <div className="flex items-center justify-between mb-4 pb-2 border-b border-slate-100">
-                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-900 flex items-center gap-2">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-900 flex items-center gap-2">
                     <FileText className="w-4 h-4 text-blue-600" />
                     <span>Hasil Verifikasi</span>
                   </h3>
                   <span className="text-[11px] text-slate-400">
-                    Target Tabel: <strong className="font-mono text-slate-600">violation_events</strong>
+                    Target Tabel: <strong className="font-sans font-semibold text-slate-600">violation_events</strong>
                   </span>
                 </div>
 
@@ -782,10 +800,10 @@ export default function VerificationPage() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     {/* Read-only: ID Objek ByteTrack */}
                     <div>
-                      <label className="text-[11px] font-extrabold text-slate-500 uppercase tracking-wider block mb-1">
+                      <label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block mb-1">
                         IDENTIFIKASI OBJEK AI (BYTE TRACK)
                       </label>
-                      <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700">
+                      <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700">
                         <span>{selectedItem.trackId} (Single-Class Detected)</span>
                         <Lock className="w-3.5 h-3.5 text-slate-400" />
                       </div>
@@ -797,10 +815,10 @@ export default function VerificationPage() {
                     {/* Wajib Periksa: Koreksi Plat Nomor Manual */}
                     <div>
                       <div className="flex items-center justify-between mb-1">
-                        <label className="text-[11px] font-extrabold text-slate-900 uppercase tracking-wider">
+                        <label className="text-[11px] font-semibold text-slate-900 uppercase tracking-wider">
                           KOREKSI PLAT
                         </label>
-                        <span className="text-[10px] font-bold text-red-600">*Wajib periksa</span>
+                        <span className="text-[10px] font-semibold text-red-600">*Wajib periksa</span>
                       </div>
                       <div className="relative">
                         <input
@@ -808,7 +826,7 @@ export default function VerificationPage() {
                           value={plateForm}
                           onChange={(e) => setPlateForm(e.target.value.toUpperCase())}
                           placeholder="F 1934 AK"
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 uppercase pr-8"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-sans font-semibold text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 uppercase pr-8"
                         />
                         <button
                           type="button"
@@ -826,32 +844,39 @@ export default function VerificationPage() {
                     </div>
                   </div>
 
-                  {/* Baris 2: Alasan Kejadian */}
+                  {/* Baris 2: Alasan Kejadian (Glide Select) */}
                   <div>
                     <label className="text-xs font-semibold text-slate-500 block mb-1">
                       Alasan Kejadian
                     </label>
-                    <div className="relative">
-                      <select
-                        value={reasonForm}
-                        onChange={(e) => setReasonForm(e.target.value)}
-                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs font-medium text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500 bg-white appearance-none cursor-pointer pr-8"
-                      >
-                        <option value="Ngetem Menghambat Lalu Lintas">
-                          Ngetem Menghambat Lalu Lintas
-                        </option>
-                        <option value="Menurunkan / Menaikkan Penumpang di Luar Halte">
-                          Menurunkan / Menaikkan Penumpang di Luar Halte
-                        </option>
-                        <option value="Terjebak Antrean / Kemacetan Simpang (Bukan Pelanggaran)">
-                          Terjebak Antrean / Kemacetan Simpang (Bukan Pelanggaran)
-                        </option>
-                        <option value="Mogok / Kendala Teknis Kendaraan">
-                          Mogok / Kendala Teknis Kendaraan
-                        </option>
-                      </select>
-                      <ChevronDown className="w-4 h-4 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    </div>
+                    <GlideSelect
+                      value={reasonForm}
+                      onChange={(val) => setReasonForm(val)}
+                      options={[
+                        {
+                          value: "Ngetem Menghambat Lalu Lintas",
+                          label: "Ngetem Menghambat Lalu Lintas",
+                          tag: "Pelanggaran",
+                        },
+                        {
+                          value: "Menurunkan / Menaikkan Penumpang di Luar Halte",
+                          label: "Menurunkan / Menaikkan Penumpang di Luar Halte",
+                          tag: "Pelanggaran",
+                        },
+                        {
+                          value: "Terjebak Antrean / Kemacetan Simpang (Bukan Pelanggaran)",
+                          label: "Terjebak Antrean / Kemacetan Simpang (Bukan Pelanggaran)",
+                          tag: "Non-Pelanggaran",
+                        },
+                        {
+                          value: "Mogok / Kendala Teknis Kendaraan",
+                          label: "Mogok / Kendala Teknis Kendaraan",
+                          tag: "Darurat",
+                        },
+                      ]}
+                      size="md"
+                      className="w-full"
+                    />
                   </div>
 
                   {/* Baris 3: Catatan Petugas */}
@@ -872,7 +897,7 @@ export default function VerificationPage() {
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-3 border-t border-slate-100">
                     <div className="text-xs text-slate-500">
                       <span>Verifikator: </span>
-                      <strong className="text-slate-800 font-bold">{selectedItem.verifier}</strong>
+                      <strong className="text-slate-800 font-semibold">{selectedItem.verifier}</strong>
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -880,7 +905,7 @@ export default function VerificationPage() {
                       <button
                         type="button"
                         onClick={handleMarkInvalid}
-                        className="px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer"
+                        className="px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                         <span>Invalid</span>
@@ -890,7 +915,7 @@ export default function VerificationPage() {
                       <button
                         type="button"
                         onClick={handleEditAndValid}
-                        className="px-4 py-2.5 rounded-xl border border-blue-300 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer"
+                        className="px-4 py-2.5 rounded-xl border border-blue-300 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
                         <span>Edit &amp; Valid</span>
@@ -900,7 +925,7 @@ export default function VerificationPage() {
                       <button
                         type="button"
                         onClick={handleMarkValid}
-                        className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-xs font-bold transition-all flex items-center gap-1.5 shadow-xs cursor-pointer"
+                        className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-xs font-semibold transition-all flex items-center gap-1.5 shadow-xs cursor-pointer"
                       >
                         <Check className="w-3.5 h-3.5" />
                         <span>Valid</span>

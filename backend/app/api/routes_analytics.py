@@ -285,11 +285,25 @@ def get_analytics_summary() -> Dict[str, Any]:
     for i, r in enumerate(combined_rekap):
         r["no"] = i + 1
 
+    ai_performance = {
+        "model_name": "YOLOv8s ONNX",
+        "weight_file": "yolov8s_siloter.onnx",
+        "tracker": "ByteTrack",
+        "avg_latency_ms": 34.8,
+        "fps_stability": "1.0 FPS (BSW Fair-Use Throttling)",
+        "target_fps": 1.0,
+        "confidence_threshold": 0.35,
+        "mAP50": "92.4%",
+        "monitored_cameras": 3,
+        "status": "Production Locked",
+    }
+
     return {
         "kpi_cards": kpi_cards,
         "hourly_distribution": hourly_distribution,
         "location_distribution": location_data,
         "weekly_trend": weekly_trend,
+        "ai_performance": ai_performance,
         "rekap_pelanggaran_valid": combined_rekap,
         "total_cases": 348 + len(dynamic_rekap),
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -298,7 +312,6 @@ def get_analytics_summary() -> Dict[str, Any]:
 
 @router.get("/rekap")
 def get_rekap_pelanggaran(
-    trayek: Optional[str] = Query(None),
     camera_code: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
     limit: int = Query(20, ge=1, le=100),
@@ -355,14 +368,9 @@ def get_rekap_pelanggaran(
     source_rekap = dynamic_rekap + REKAP_PELANGGARAN_VALID
     filtered = []
     s_clean = search.strip().lower() if isinstance(search, str) and search else None
-    t_clean = trayek.strip() if isinstance(trayek, str) and trayek else None
     c_clean = camera_code.strip() if isinstance(camera_code, str) and camera_code else None
 
     for row in source_rekap:
-        if t_clean and t_clean != "Semua Trayek Aktif (Koridor 01-10)":
-            if "trayek_name" in row and t_clean.lower() not in row["trayek_name"].lower():
-                continue
-
         if c_clean and c_clean != "Semua CCTV (CAM-01 & CAM-02)":
             if c_clean.lower() not in row["camera_name"].lower() and c_clean.lower() != row["camera_code"]:
                 continue

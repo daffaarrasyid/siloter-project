@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Navbar } from "@/components/layout/navbar";
@@ -17,8 +17,14 @@ import {
   X,
   MapPin,
   ChevronDown,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { toast } from "sonner";
+import { playAlertChime } from "@/lib/audio";
+import { GlideSelect } from "@/components/ui/glide-select";
+import { RubberSegment } from "@/components/ui/rubber-segment";
+import { Skeleton } from "@/components/ui/skeleton";
 
 interface ViolationEventItem {
   id: string;
@@ -49,6 +55,10 @@ export default function DashboardPage() {
   const [selectedCamera, setSelectedCamera] = useState<string>("empang");
   // Konfigurasi kamera & status ROI dari backend
   const [cameraConfigs, setCameraConfigs] = useState<Record<string, any>>({});
+
+  // State audio alarm aktif / mute
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
+  const soundEnabledRef = useRef<boolean>(true);
 
   // State periode filter statistik (Hari Ini default, Minggu Ini, Bulan Ini, Semua Waktu)
   const [statsPeriod, setStatsPeriod] = useState<"today" | "week" | "month" | "all">("today");
@@ -230,6 +240,13 @@ export default function DashboardPage() {
     const savedCam = localStorage.getItem("siloter_selected_camera") || "empang";
     setSelectedCamera(savedCam);
 
+    const savedSound = localStorage.getItem("siloter_sound_enabled");
+    if (savedSound !== null) {
+      const val = savedSound === "true";
+      setSoundEnabled(val);
+      soundEnabledRef.current = val;
+    }
+
     loadBackendData();
 
     // Polling interval tiap 10 detik agar data KPI selalu akurat dan realtime
@@ -275,6 +292,11 @@ export default function DashboardPage() {
               loadBackendData();
             }
           } else if (data && data.event_id) {
+            // Bunyikan suara alert chime jika audio tidak dimute
+            if (soundEnabledRef.current) {
+              playAlertChime();
+            }
+
             toast.error(
               `Pelanggaran Loitering Baru: ${data.vehicle_track_id} (${data.duration_seconds}d di ${data.camera_name})`
             );
@@ -369,7 +391,7 @@ export default function DashboardPage() {
           {/* JUDUL HALAMAN KONSISTEN DI DALAM HALAMAN (Item 3: Tanpa Emoji) */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
+              <h1 className="text-2xl font-semibold text-slate-900 tracking-tight">
                 Pantau CCTV
               </h1>
               <p className="text-xs text-slate-500 mt-1 max-w-2xl">
@@ -377,30 +399,21 @@ export default function DashboardPage() {
               </p>
             </div>
 
-            {/* TOGGLE PERGANTIAN CCTV BERSIH (Item 7) */}
-            <div className="flex items-center p-1 bg-white border border-slate-200/90 rounded-2xl shadow-xs">
-              {CAMERAS_LIST.map((cam) => {
-                const isActive = selectedCamera === cam.code;
-                return (
-                  <button
-                    key={cam.code}
-                    type="button"
-                    onClick={() => {
-                      setSelectedCamera(cam.code);
-                      localStorage.setItem("siloter_selected_camera", cam.code);
-                      toast.info(`Beralih ke pemantauan ${cam.label}`);
-                    }}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                      isActive
-                        ? "bg-blue-600 text-white shadow-xs"
-                        : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
-                    }`}
-                  >
-                    {cam.label}
-                  </button>
-                );
-              })}
-            </div>
+            {/* TOGGLE PERGANTIAN CCTV BERSIH (Rubber Segment) */}
+            <RubberSegment
+              options={CAMERAS_LIST.map((cam) => ({
+                value: cam.code,
+                label: cam.label,
+              }))}
+              value={selectedCamera}
+              onChange={(newCam) => {
+                setSelectedCamera(newCam);
+                localStorage.setItem("siloter_selected_camera", newCam);
+                const found = CAMERAS_LIST.find((c) => c.code === newCam);
+                if (found) toast.info(`Beralih ke pemantauan ${found.label}`);
+              }}
+              size="md"
+            />
           </div>
 
           {/* GRID LAYOUT: LIVE STREAM CLEAN (7 Cols) & PERINGATAN BARU (5 Cols) */}
@@ -428,7 +441,7 @@ export default function DashboardPage() {
                 )}
 
                 {/* INDIKATOR FPS DI POJOK KANAN BAWAH (Item 5) */}
-                <div className="absolute bottom-3 right-3 bg-slate-900/85 backdrop-blur-xs text-white text-[10px] font-mono px-2 py-0.5 rounded-md border border-slate-700/60 shadow-md pointer-events-none">
+                <div className="absolute bottom-3 right-3 bg-slate-900/85 backdrop-blur-xs text-white text-[10px] font-sans font-semibold px-2 py-0.5 rounded-md border border-slate-700/60 shadow-md pointer-events-none">
                   FPS: 1.0 (BSW Fair-Use)
                 </div>
               </div>
@@ -453,7 +466,7 @@ export default function DashboardPage() {
                       className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition-colors cursor-pointer"
                     >
                       <AlertTriangle className="w-3 h-3 text-amber-600" />
-                      <span>Belum Ada Zona ROI • <span className="underline font-bold">Atur di Menu Zona</span></span>
+                      <span>Belum Ada Zona ROI • <span className="underline font-semibold">Atur di Menu Zona</span></span>
                     </button>
                   )}
                 </div>
@@ -470,9 +483,33 @@ export default function DashboardPage() {
                       Peringatan Baru
                     </h2>
                   </div>
-                  <span className="bg-red-50 text-red-600 text-[10px] font-semibold px-2 py-0.5 rounded-full border border-red-200">
-                    {countPending} Pending
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !soundEnabled;
+                        setSoundEnabled(next);
+                        soundEnabledRef.current = next;
+                        localStorage.setItem("siloter_sound_enabled", String(next));
+                        if (next) playAlertChime();
+                        toast.info(next ? "Suara alarm diaktifkan." : "Suara alarm dinonaktifkan (mute).");
+                      }}
+                      title={soundEnabled ? "Suara Alarm Aktif (Klik untuk mute)" : "Suara Alarm Nonaktif (Klik untuk bunyikan)"}
+                      className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 transition-colors cursor-pointer flex items-center gap-1"
+                    >
+                      {soundEnabled ? (
+                        <Volume2 className="w-3.5 h-3.5 text-blue-600" />
+                      ) : (
+                        <VolumeX className="w-3.5 h-3.5 text-slate-400" />
+                      )}
+                      <span className="text-[10px] text-slate-500 font-medium">
+                        {soundEnabled ? "Suara Aktif" : "Mute"}
+                      </span>
+                    </button>
+                    <span className="bg-red-50 text-red-600 text-[10px] font-semibold px-2 py-0.5 rounded-full border border-red-200">
+                      {countPending} Pending
+                    </span>
+                  </div>
                 </div>
 
                 {/* Feed Cards: Input Manual Petugas (HITL) (Item 9) */}
@@ -492,11 +529,11 @@ export default function DashboardPage() {
                         <div className="flex items-start justify-between gap-2">
                           <div>
                             <div className="flex items-center gap-2">
-                              <span className="font-mono font-black text-xs text-slate-900">
+                              <span className="font-sans font-semibold font-semibold text-xs text-slate-900">
                                 {item.plateNumber}
                               </span>
                               <span
-                                className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded uppercase tracking-wider ${
+                                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded uppercase tracking-wider ${
                                   item.severity === "critical"
                                     ? "bg-red-600 text-white"
                                     : "bg-amber-500 text-white"
@@ -518,7 +555,7 @@ export default function DashboardPage() {
                             <button
                               type="button"
                               onClick={() => setActiveVerifyEvent(item)}
-                              className="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-xs transition-colors cursor-pointer"
+                              className="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs shadow-xs transition-colors cursor-pointer"
                             >
                               Verifikasi
                             </button>
@@ -534,7 +571,7 @@ export default function DashboardPage() {
                           </div>
                         </div>
 
-                        <div className="mt-2 pt-2 border-t border-slate-200/60 flex items-center justify-between text-[10px] text-slate-400 font-mono">
+                        <div className="mt-2 pt-2 border-t border-slate-200/60 flex items-center justify-between text-[10px] text-slate-400 font-sans font-semibold">
                           <span>Waktu: {item.timeWib} WIB</span>
                           <span>Ambang: 60s (+{item.durationSeconds - 60}s)</span>
                         </div>
@@ -555,115 +592,96 @@ export default function DashboardPage() {
               BARIS 2: 4 KARTU STATISTIK KPI TERINTEGRASI DENGAN FILTER PERIODE
               =================================================================== */}
           <div className="space-y-2.5">
-            {/* DROPDOWN FILTER RENTANG WAKTU (TEPAT DI ATAS CARD ANGKOT HARI INI) */}
+            {/* DROPDOWN FILTER RENTANG WAKTU (Glide Select) */}
             <div className="flex items-center gap-2.5">
               <span className="text-xs font-semibold text-slate-600">Rentang Waktu:</span>
-              <div className="relative inline-block">
-                <select
-                  id="period-filter-select"
-                  value={statsPeriod}
-                  onChange={(e) => setStatsPeriod(e.target.value as "today" | "week" | "month" | "all")}
-                  className="appearance-none bg-white border border-slate-300 hover:border-blue-500 rounded-xl px-3.5 py-1.5 pr-8 text-xs font-bold text-slate-800 shadow-xs focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 cursor-pointer transition-all"
-                >
-                  <option value="today">Hari Ini</option>
-                  <option value="week">Minggu Ini</option>
-                  <option value="month">Bulan Ini</option>
-                  <option value="all">Semua Waktu</option>
-                </select>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
+              <GlideSelect
+                value={statsPeriod}
+                onChange={(val) => setStatsPeriod(val as "today" | "week" | "month" | "all")}
+                options={[
+                  { value: "today", label: "Hari Ini", tag: "24 Jam" },
+                  { value: "week", label: "Minggu Ini", tag: "7 Hari" },
+                  { value: "month", label: "Bulan Ini", tag: "30 Hari" },
+                  { value: "all", label: "Semua Waktu", tag: "Arsip" },
+                ]}
+                size="sm"
+              />
             </div>
 
             {/* Grid 4 Kartu KPI */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {/* Card 1: Angkot (Judul Berubah Dinamis Mengikuti Rentang Waktu) */}
-              <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs flex items-center justify-between">
-                <div>
-                  <span className="text-xs font-semibold text-slate-500 block">
-                    {statsPeriod === "today"
-                      ? "Angkot Hari Ini"
-                      : statsPeriod === "week"
-                      ? "Angkot Minggu Ini"
-                      : statsPeriod === "month"
-                      ? "Angkot Bulan Ini"
-                      : "Angkot Semua Waktu"}
+              <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
+                <span className="text-xs font-semibold text-slate-500 block">
+                  {statsPeriod === "today"
+                    ? "Angkot Hari Ini"
+                    : statsPeriod === "week"
+                    ? "Angkot Minggu Ini"
+                    : statsPeriod === "month"
+                    ? "Angkot Bulan Ini"
+                    : "Angkot Semua Waktu"}
+                </span>
+                <div className="flex items-baseline gap-2 mt-1">
+                  <span className="text-3xl font-semibold text-slate-900">
+                    {stats.totalAngkotToday}
                   </span>
-                  <div className="flex items-baseline gap-2 mt-1">
-                    <span className="text-3xl font-bold text-slate-900">
-                      {stats.totalAngkotToday}
-                    </span>
-                    <span className="text-xs font-medium text-slate-500">Unit</span>
-                  </div>
-                  <span className="text-[11px] text-emerald-600 font-semibold mt-1 block">
-                    {statsPeriod === "today" ? "+12% vs kemarin" : stats.trendText}
-                  </span>
+                  <span className="text-xs font-medium text-slate-500">Unit</span>
                 </div>
-                <div className="w-12 h-12 rounded-xl bg-blue-50 flex items-center justify-center text-blue-600">
-                  <Car className="w-6 h-6" />
-                </div>
+                <span className="text-[11px] text-emerald-600 font-semibold mt-1 block">
+                  {statsPeriod === "today" ? "+12% vs kemarin" : stats.trendText}
+                </span>
+                <Car className="absolute -bottom-2 -right-2 w-20 h-20 text-blue-500/50 pointer-events-none" />
               </div>
 
               {/* Card 2: Pelanggaran Valid */}
-              <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs flex items-center justify-between">
-                <div>
-                  <span className="text-xs font-semibold text-slate-500 block">
-                    Pelanggaran Valid
+              <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
+                <span className="text-xs font-semibold text-slate-500 block">
+                  Pelanggaran Valid
+                </span>
+                <div className="flex items-baseline gap-2 mt-1">
+                  <span className="text-3xl font-semibold text-red-600">
+                    {stats.validViolations}
                   </span>
-                  <div className="flex items-baseline gap-2 mt-1">
-                    <span className="text-3xl font-bold text-red-600">
-                      {stats.validViolations}
-                    </span>
-                    <span className="text-xs font-medium text-slate-500">Kasus</span>
-                  </div>
-                  <span className="text-[11px] text-slate-400 font-medium mt-1 block">
-                    Tervalidasi periode ini
-                  </span>
+                  <span className="text-xs font-medium text-slate-500">Kasus</span>
                 </div>
-                <div className="w-12 h-12 rounded-xl bg-red-50 flex items-center justify-center text-red-600">
-                  <AlertTriangle className="w-6 h-6" />
-                </div>
+                <span className="text-[11px] text-slate-400 font-medium mt-1 block">
+                  Tervalidasi periode ini
+                </span>
+                <AlertTriangle className="absolute -bottom-2 -right-2 w-20 h-20 text-red-500/50 pointer-events-none" />
               </div>
 
               {/* Card 3: Belum Diverifikasi */}
-              <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs flex items-center justify-between">
-                <div>
-                  <span className="text-xs font-semibold text-slate-500 block">
-                    Belum Diverifikasi
+              <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
+                <span className="text-xs font-semibold text-slate-500 block">
+                  Belum Diverifikasi
+                </span>
+                <div className="flex items-baseline gap-2 mt-1">
+                  <span className="text-3xl font-semibold text-amber-500">
+                    {stats.pendingViolations}
                   </span>
-                  <div className="flex items-baseline gap-2 mt-1">
-                    <span className="text-3xl font-bold text-amber-500">
-                      {stats.pendingViolations}
-                    </span>
-                    <span className="text-xs font-medium text-slate-500">Pending</span>
-                  </div>
-                  <span className="text-[11px] text-amber-600 font-semibold mt-1 block">
-                    Menunggu review lapangan
-                  </span>
+                  <span className="text-xs font-medium text-slate-500">Pending</span>
                 </div>
-                <div className="w-12 h-12 rounded-xl bg-amber-50 flex items-center justify-center text-amber-500">
-                  <Clock className="w-6 h-6" />
-                </div>
+                <span className="text-[11px] text-amber-600 font-semibold mt-1 block">
+                  Menunggu review lapangan
+                </span>
+                <Clock className="absolute -bottom-2 -right-2 w-20 h-20 text-amber-500/50 pointer-events-none" />
               </div>
 
               {/* Card 4: Rata-Rata Durasi Ngetem */}
-              <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs flex items-center justify-between">
-                <div>
-                  <span className="text-xs font-semibold text-slate-500 block">
-                    Rata-Rata Durasi
+              <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
+                <span className="text-xs font-semibold text-slate-500 block">
+                  Rata-Rata Durasi
+                </span>
+                <div className="flex items-baseline gap-2 mt-1">
+                  <span className="text-3xl font-semibold text-slate-900">
+                    {stats.averageDurationSec}
                   </span>
-                  <div className="flex items-baseline gap-2 mt-1">
-                    <span className="text-3xl font-bold text-slate-900 font-mono">
-                      {stats.averageDurationSec}
-                    </span>
-                    <span className="text-xs font-medium text-slate-500">Detik</span>
-                  </div>
-                  <span className="text-[11px] text-slate-400 font-medium mt-1 block">
-                    Batas wajar: maks. 60 detik
-                  </span>
+                  <span className="text-xs font-medium text-slate-500">Detik</span>
                 </div>
-                <div className="w-12 h-12 rounded-xl bg-indigo-50 flex items-center justify-center text-indigo-600">
-                  <Timer className="w-6 h-6" />
-                </div>
+                <span className="text-[11px] text-slate-400 font-medium mt-1 block">
+                  Batas wajar: maks. 60 detik
+                </span>
+                <Timer className="absolute -bottom-2 -right-2 w-20 h-20 text-indigo-500/50 pointer-events-none" />
               </div>
             </div>
           </div>
@@ -674,7 +692,7 @@ export default function DashboardPage() {
           <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
             <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h3 className="text-sm font-bold text-slate-900">
+                <h3 className="text-sm font-semibold text-slate-900">
                   Riwayat Pelanggaran &amp; Log Audit
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
@@ -682,26 +700,26 @@ export default function DashboardPage() {
                 </p>
               </div>
 
-              {/* Filter Tabs */}
-              <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl text-xs font-semibold">
-                {(["Semua", "Pending", "Valid", "Invalid"] as const).map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => {
-                      setFilterStatus(st);
-                      setCurrentPage(1);
-                    }}
-                    className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
-                      filterStatus === st
-                        ? "bg-white text-slate-900 shadow-2xs font-bold"
-                        : "text-slate-500 hover:text-slate-900 font-medium"
-                    }`}
-                  >
-                    {st}
-                  </button>
-                ))}
-              </div>
+              {/* Filter Tabs (Rubber Segment) */}
+              <RubberSegment
+                options={[
+                  { value: "Semua", label: "Semua" },
+                  {
+                    value: "Pending",
+                    label: "Pending",
+                    badge: stats.pendingViolations > 0 ? stats.pendingViolations : undefined,
+                    badgeColor: "bg-amber-100 text-amber-700",
+                  },
+                  { value: "Valid", label: "Valid", badgeColor: "bg-red-100 text-red-700" },
+                  { value: "Invalid", label: "Invalid", badgeColor: "bg-slate-200 text-slate-600" },
+                ]}
+                value={filterStatus}
+                onChange={(st) => {
+                  setFilterStatus(st as "Semua" | "Pending" | "Valid" | "Invalid");
+                  setCurrentPage(1);
+                }}
+                size="sm"
+              />
             </div>
 
             <div className="overflow-x-auto">
@@ -722,21 +740,21 @@ export default function DashboardPage() {
                     .slice((currentPage - 1) * pageSize, currentPage * pageSize)
                     .map((row) => (
                     <tr key={row.id} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="py-4 px-6 font-mono font-semibold text-slate-800">
+                      <td className="py-4 px-6 font-sans font-semibold font-semibold text-slate-800">
                         {row.trackId}
                       </td>
                       <td className="py-4 px-6">
-                        <span className="font-mono font-semibold text-slate-900 px-2 py-0.5 rounded bg-slate-100 border border-slate-200">
+                        <span className="font-sans font-semibold font-semibold text-slate-900 px-2 py-0.5 rounded bg-slate-100 border border-slate-200">
                           {row.plateNumber}
                         </span>
                       </td>
                       <td className="py-4 px-6 font-medium text-slate-700">
                         {row.cameraName}
                       </td>
-                      <td className="py-4 px-6 font-mono text-slate-500 text-xs">
+                      <td className="py-4 px-6 font-sans font-semibold text-slate-500 text-xs">
                         {row.dateWib ? `${row.dateWib}, ` : ""}{row.timeWib} WIB
                       </td>
-                      <td className="py-4 px-6 font-mono font-bold text-red-600">
+                      <td className="py-4 px-6 font-sans font-semibold font-semibold text-red-600">
                         {row.durationSeconds} Detik
                       </td>
                       <td className="py-4 px-6">
@@ -804,21 +822,22 @@ export default function DashboardPage() {
                   kejadian
                 </p>
 
-                <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                <div className="flex items-center gap-2 text-xs text-slate-500">
                   <span>Tampilkan:</span>
-                  <select
-                    value={pageSize}
-                    onChange={(e) => {
-                      setPageSize(Number(e.target.value));
+                  <GlideSelect
+                    value={String(pageSize)}
+                    onChange={(val) => {
+                      setPageSize(Number(val));
                       setCurrentPage(1);
                     }}
-                    className="bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700 rounded-lg px-2 py-1 focus:outline-hidden cursor-pointer"
-                  >
-                    <option value={5}>5</option>
-                    <option value={10}>10</option>
-                    <option value={25}>25</option>
-                    <option value={50}>50</option>
-                  </select>
+                    options={[
+                      { value: "5", label: "5" },
+                      { value: "10", label: "10" },
+                      { value: "25", label: "25" },
+                      { value: "50", label: "50" },
+                    ]}
+                    size="sm"
+                  />
                   <span>per halaman</span>
                 </div>
               </div>
@@ -882,7 +901,7 @@ export default function DashboardPage() {
           <div className="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
             <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
               <div>
-                <h3 className="font-bold text-slate-900 text-base">
+                <h3 className="font-semibold text-slate-900 text-base">
                   Verifikasi Pelanggaran Ngetem
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
@@ -914,19 +933,19 @@ export default function DashboardPage() {
               <div className="p-3 bg-slate-50 rounded-xl space-y-1 text-xs">
                 <div className="flex justify-between">
                   <span className="text-slate-500">Nomor Polisi:</span>
-                  <span className="font-mono font-bold text-slate-900">
+                  <span className="font-sans font-semibold font-semibold text-slate-900">
                     {activeVerifyEvent.plateNumber}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Durasi Henti di ROI:</span>
-                  <span className="font-mono font-bold text-red-600">
+                  <span className="font-sans font-semibold font-semibold text-red-600">
                     {activeVerifyEvent.durationSeconds} Detik (Batas: 60s)
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-500">Lokasi:</span>
-                  <span className="font-bold text-slate-800">
+                  <span className="font-semibold text-slate-800">
                     {activeVerifyEvent.cameraName}
                   </span>
                 </div>
@@ -936,14 +955,14 @@ export default function DashboardPage() {
                 <button
                   type="button"
                   onClick={() => handleValidateEvent(activeVerifyEvent.id, "Invalid")}
-                  className="flex-1 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold text-xs transition-colors"
+                  className="flex-1 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold text-xs transition-colors"
                 >
                   Tolak (Bukan Ngetem)
                 </button>
                 <button
                   type="button"
                   onClick={() => handleValidateEvent(activeVerifyEvent.id, "Valid")}
-                  className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-xs transition-colors"
+                  className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs shadow-xs transition-colors"
                 >
                   Konfirmasi Valid
                 </button>
@@ -961,7 +980,7 @@ export default function DashboardPage() {
           <div className="bg-white rounded-2xl max-w-sm w-full border border-slate-200 shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
             <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
               <div>
-                <h3 className="font-bold text-slate-900 text-base">
+                <h3 className="font-semibold text-slate-900 text-base">
                   Input Plat Nomor Manual
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
@@ -979,7 +998,7 @@ export default function DashboardPage() {
 
             <div className="p-6 space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Nomor Polisi (Plat Kuning/Hitam)
                 </label>
                 <input
@@ -987,7 +1006,7 @@ export default function DashboardPage() {
                   placeholder="Misal: F 1934 AK"
                   value={manualPlateInput}
                   onChange={(e) => setManualPlateInput(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-900 uppercase focus:outline-hidden focus:ring-2 focus:ring-blue-500/20"
+                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-sans font-semibold font-semibold text-slate-900 uppercase focus:outline-hidden focus:ring-2 focus:ring-blue-500/20"
                 />
               </div>
 
@@ -1002,7 +1021,7 @@ export default function DashboardPage() {
                 <button
                   type="button"
                   onClick={handleSaveManualPlate}
-                  className="px-5 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-xs"
+                  className="px-5 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-xs"
                 >
                   Simpan Plat
                 </button>
