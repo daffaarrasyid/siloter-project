@@ -2,6 +2,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import logging
+import math
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -20,9 +21,12 @@ class TrackLoiteringState:
 
     track_id: str
     raw_track_id: Optional[int]
-    first_seen_inside: float
-    last_seen_inside: float
+    first_seen_inside_mono: float = 0.0
+    last_seen_inside_mono: float = 0.0
+    first_seen_inside_dt: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    last_seen_inside_dt: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     duration_seconds: int = 0
+    actual_elapsed_seconds: float = 0.0
     inside_roi: bool = False
     is_violation: bool = False
     is_captured: bool = False  # Single-capture lock per loitering cycle (AGENTS.md Rule 11)
@@ -31,8 +35,25 @@ class TrackLoiteringState:
     last_anchor: Tuple[int, int] = (0, 0)
     last_bbox: List[float] = field(default_factory=list)
     confidence: float = 0.0
-    missed_frames: int = 0  # Consecutive absent frames for occlusion grace period
+    anchor_history: List[Tuple[float, Tuple[int, int]]] = field(default_factory=list)
+    velocity_px_s: float = 0.0
+    is_stationary: bool = True
+    missed_seconds: float = 0.0  # Real elapsed seconds vehicle has been absent/outside
+    missed_frames: int = 0  # Consecutive absent frames count
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    first_seen_inside: Optional[float] = None
+    last_seen_inside: Optional[float] = None
+
+    def __post_init__(self):
+        # Backward compatibility for legacy tests initializing first_seen_inside / last_seen_inside
+        if self.first_seen_inside is not None and self.first_seen_inside_mono == 0.0:
+            self.first_seen_inside_mono = self.first_seen_inside
+        if self.last_seen_inside is not None and self.last_seen_inside_mono == 0.0:
+            self.last_seen_inside_mono = self.last_seen_inside
+        if self.first_seen_inside is None:
+            self.first_seen_inside = self.first_seen_inside_mono
+        if self.last_seen_inside is None:
+            self.last_seen_inside = self.last_seen_inside_mono
 
 
 @dataclass
@@ -52,17 +73,20 @@ class LoiteringEngine:
     """
     Spatio-Temporal Loitering Detection Engine.
     Evaluates vehicle presence inside Region of Interest (ROI) polygons,
-    accumulates stationary duration at 1 FPS, tolerates micro-movement,
-    handles occlusion grace periods, and produces command-center visual overlays.
+    accumulates stationary duration using monotonic clock timestamps,
+    tolerates micro-movement (creeping), handles time-based occlusion grace periods,
+    and produces command-center visual overlays.
     """
 
     def __init__(
         self,
         default_threshold_seconds: int = 60,
-        max_grace_seconds: int = 5,
+        max_grace_seconds: float = 5.0,
+        micro_movement_threshold_px_s: float = 35.0,
     ):
         self.default_threshold_seconds = default_threshold_seconds
-        self.max_grace_seconds = max_grace_seconds
+        self.max_grace_seconds = float(max_grace_seconds)
+        self.micro_movement_threshold_px_s = float(micro_movement_threshold_px_s)
         # camera_code -> { track_id -> TrackLoiteringState }
         self.vehicle_timers: Dict[str, Dict[str, TrackLoiteringState]] = defaultdict(dict)
         self._lock = threading.Lock()
@@ -123,8 +147,35 @@ class LoiteringEngine:
         dist = cv2.pointPolygonTest(roi_contour, (float(anchor[0]), float(anchor[1])), False)
         return dist >= 0
 
+    @staticmethod
+    def calculate_velocity(
+        anchor_history: List[Tuple[float, Tuple[int, int]]],
+        threshold_px_s: float = 35.0,
+    ) -> Tuple[float, bool]:
+        """
+        Calculates anchor displacement velocity (px/sec) over recent observation window.
+        Returns:
+            Tuple of (velocity_px_s, is_stationary).
+        """
+        if len(anchor_history) < 2:
+            return 0.0, True
+
+        oldest_ts, oldest_anchor = anchor_history[0]
+        newest_ts, newest_anchor = anchor_history[-1]
+        dt = newest_ts - oldest_ts
+
+        if dt <= 0.01:
+            return 0.0, True
+
+        dx = newest_anchor[0] - oldest_anchor[0]
+        dy = newest_anchor[1] - oldest_anchor[1]
+        dist = math.hypot(dx, dy)
+        velocity = dist / dt
+        is_stationary = velocity <= threshold_px_s
+        return round(velocity, 2), is_stationary
+
     # ==========================================================================
-    # 2. CORE EVALUATION CYCLE (1 FPS SPATIO-TEMPORAL LOGIC)
+    # 2. CORE EVALUATION CYCLE (TIME-BASED SPATIO-TEMPORAL LOGIC)
     # ==========================================================================
 
     def process_frame(
@@ -134,18 +185,23 @@ class LoiteringEngine:
         detections: List[Dict[str, Any]],
         roi_polygon: List[List[float]],
         threshold_seconds: Optional[int] = None,
+        frame_time_mono: Optional[float] = None,
+        frame_time_dt: Optional[datetime] = None,
     ) -> LoiteringEvaluationResult:
         """
-        Processes a single 1 FPS video frame:
+        Processes a single video frame with time-based evaluation:
         1. Denormalizes ROI.
         2. Evaluates anchor points for all detected objects.
-        3. Updates timers with micro-movement tolerance and occlusion grace periods.
-        4. Detects new violations and renders high-contrast control room annotations.
+        3. Measures stationary elapsed duration using monotonic timestamps.
+        4. Tolerates micro-movement (creeping) while tracking displacement velocity.
+        5. Handles time-based occlusion grace periods (freezing ghost accumulation).
+        6. Detects new violations and renders high-contrast control room annotations.
         """
         h, w = frame.shape[:2]
         effective_threshold = threshold_seconds or self.default_threshold_seconds
         roi_contour = self.denormalize_roi(roi_polygon, w, h)
-        current_time = time.time()
+        current_mono = frame_time_mono if frame_time_mono is not None else time.monotonic()
+        current_dt = frame_time_dt if frame_time_dt is not None else datetime.now(timezone.utc)
 
         active_track_ids_this_frame = set()
         new_violations: List[TrackLoiteringState] = []
@@ -174,14 +230,34 @@ class LoiteringEngine:
                 if inside:
                     if track_id in camera_timers:
                         state = camera_timers[track_id]
-                        # 1 FPS Strict Increment: Add +1 second
-                        state.duration_seconds += 1
-                        state.last_seen_inside = current_time
                         state.inside_roi = True
-                        state.missed_frames = 0
+                        state.last_seen_inside_mono = current_mono
+                        state.last_seen_inside_dt = current_dt
+                        state.last_seen_inside = current_mono
                         state.last_anchor = anchor
                         state.last_bbox = bbox
                         state.confidence = conf
+                        state.missed_seconds = 0.0
+                        state.missed_frames = 0
+
+                        # Update anchor history and evaluate velocity / micro-movement
+                        state.anchor_history.append((current_mono, anchor))
+                        # Prune history older than 5.0 seconds
+                        state.anchor_history = [
+                            item for item in state.anchor_history
+                            if (current_mono - item[0]) <= 5.0
+                        ]
+                        velocity, is_stationary = self.calculate_velocity(
+                            state.anchor_history,
+                            self.micro_movement_threshold_px_s,
+                        )
+                        state.velocity_px_s = velocity
+                        state.is_stationary = is_stationary
+
+                        # Monotonic elapsed time calculation
+                        actual_elapsed = max(0.0, current_mono - state.first_seen_inside_mono)
+                        state.actual_elapsed_seconds = actual_elapsed
+                        state.duration_seconds = int(actual_elapsed)
 
                         # Check violation threshold
                         if state.duration_seconds >= effective_threshold:
@@ -193,7 +269,8 @@ class LoiteringEngine:
                                 new_violations.append(state)
                                 logger.warning(
                                     f"[{camera_code}] VIOLATION TRIGGERED: {track_id} "
-                                    f"loitering for {state.duration_seconds}s (threshold: {effective_threshold}s)"
+                                    f"loitering for {state.duration_seconds}s (threshold: {effective_threshold}s, "
+                                    f"velocity: {state.velocity_px_s:.1f}px/s)"
                                 )
                             else:
                                 # Vehicle continues loitering: trigger periodic heartbeat update (every 5 seconds)
@@ -205,22 +282,29 @@ class LoiteringEngine:
                         new_state = TrackLoiteringState(
                             track_id=track_id,
                             raw_track_id=raw_id,
-                            first_seen_inside=current_time,
-                            last_seen_inside=current_time,
-                            duration_seconds=1,  # Initial 1st second
+                            first_seen_inside_mono=current_mono,
+                            last_seen_inside_mono=current_mono,
+                            first_seen_inside_dt=current_dt,
+                            last_seen_inside_dt=current_dt,
+                            duration_seconds=0,
+                            actual_elapsed_seconds=0.0,
                             inside_roi=True,
-                            is_violation=(1 >= effective_threshold),
+                            is_violation=(0 >= effective_threshold),
                             is_captured=False,
                             last_synced_duration=0,
                             last_anchor=anchor,
                             last_bbox=bbox,
                             confidence=conf,
+                            anchor_history=[(current_mono, anchor)],
+                            velocity_px_s=0.0,
+                            is_stationary=True,
+                            missed_seconds=0.0,
                             missed_frames=0,
                         )
                         camera_timers[track_id] = new_state
                         if new_state.is_violation and not new_state.is_captured:
                             new_state.is_captured = True
-                            new_state.last_synced_duration = 1
+                            new_state.last_synced_duration = 0
                             new_violations.append(new_state)
                 else:
                     # Vehicle is OUTSIDE ROI
@@ -231,35 +315,48 @@ class LoiteringEngine:
                         state.last_bbox = bbox
                         state.confidence = conf
                         state.missed_frames += 1
+                        time_outside = current_mono - state.last_seen_inside_mono
+                        state.missed_seconds = time_outside
 
-                        # Reset timer if it stays outside beyond grace period
-                        if state.missed_frames > self.max_grace_seconds:
+                        # Reset timer if it stays outside beyond grace period (time-based)
+                        if time_outside > self.max_grace_seconds:
+                            final_duration = int(state.last_seen_inside_mono - state.first_seen_inside_mono)
+                            state.duration_seconds = final_duration
                             if state.is_captured and state.event_id:
                                 logger.info(
-                                    f"[{camera_code}] Vehicle {track_id} departed ROI. "
-                                    f"Final loitering duration: {state.duration_seconds}s"
+                                    f"[{camera_code}] Vehicle {track_id} departed ROI after "
+                                    f"{time_outside:.1f}s outside. Final loitering duration: {final_duration}s"
                                 )
                                 departed_violations.append(state)
                             del camera_timers[track_id]
 
-            # B. Handle vehicles NOT detected in this frame (Occlusion Grace Period)
+            # B. Handle vehicles NOT detected in this frame (Time-Based Occlusion Grace Period)
             absent_track_ids = [tid for tid in camera_timers if tid not in active_track_ids_this_frame]
             for tid in absent_track_ids:
                 state = camera_timers[tid]
                 state.missed_frames += 1
+                occlusion_time = current_mono - state.last_seen_inside_mono
+                state.missed_seconds = occlusion_time
 
-                # If missing longer than grace period (e.g., 5 seconds), expire session
-                if state.missed_frames > self.max_grace_seconds:
+                # If missing longer than grace period (in seconds), expire session
+                if occlusion_time > self.max_grace_seconds:
+                    final_duration = int(state.last_seen_inside_mono - state.first_seen_inside_mono)
+                    state.duration_seconds = final_duration
                     logger.debug(
-                        f"[{camera_code}] {tid} expired after {state.missed_frames} absent frames. Timer reset."
+                        f"[{camera_code}] {tid} expired after {occlusion_time:.1f}s occlusion "
+                        f"({state.missed_frames} frames). Timer reset."
                     )
                     if state.is_captured and state.event_id:
                         logger.info(
-                            f"[{camera_code}] Vehicle {tid} tracking lost. "
-                            f"Final loitering duration: {state.duration_seconds}s"
+                            f"[{camera_code}] Vehicle {tid} tracking lost after grace period. "
+                            f"Final loitering duration: {final_duration}s"
                         )
                         departed_violations.append(state)
                     del camera_timers[tid]
+                else:
+                    # Within grace period: freeze duration at last seen inside duration
+                    # to prevent ghost accumulation if vehicle left during occlusion
+                    state.duration_seconds = int(state.last_seen_inside_mono - state.first_seen_inside_mono)
 
             # Collect active list
             all_states = list(camera_timers.values())
@@ -306,7 +403,7 @@ class LoiteringEngine:
         """
         h, w = frame.shape[:2]
 
-        # 1. Render Semi-Transparent ROI Polygon
+        # 1. Render Semi-Transparent ROI Polygon (if configured)
         if roi_contour.size > 0 and len(roi_contour) >= 3:
             overlay = frame.copy()
             # Fill ROI with soft translucent amber/yellow (BGR: 0, 180, 255)
@@ -315,21 +412,6 @@ class LoiteringEngine:
 
             # Draw solid yellow contour boundary
             cv2.polylines(frame, [roi_contour], isClosed=True, color=(0, 215, 255), thickness=2, lineType=cv2.LINE_AA)
-
-            # Draw ROI Title banner on the topmost vertex
-            top_vertex = min(roi_contour, key=lambda pt: pt[0][1])[0]
-            label_x = max(10, min(top_vertex[0], w - 300))
-            label_y = max(25, top_vertex[1] - 8)
-            cv2.putText(
-                frame,
-                f"ZONA DILARANG MENGETEM (T_max = {threshold_seconds}s)",
-                (label_x, label_y),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.55,
-                (0, 240, 255),
-                2,
-                cv2.LINE_AA,
-            )
 
         # 2. Render Vehicle Bounding Boxes and Status Badges
         for det in detections:
@@ -352,7 +434,10 @@ class LoiteringEngine:
                 # Kuning / Oranye (Amber) - Monitoring inside ROI
                 color = (0, 190, 255)  # BGR
                 box_thickness = 2
-                badge_text = f"{track_id} | {duration}s"
+                if state and not state.is_stationary:
+                    badge_text = f"{track_id} | Moving ({state.velocity_px_s:.0f}px/s)"
+                else:
+                    badge_text = f"{track_id} | {duration}s"
                 text_bg_color = (0, 140, 200)
             else:
                 # Hijau (Green) - Outside ROI / Normal flow
@@ -407,6 +492,9 @@ class LoiteringEngine:
                     "inside_roi": s.inside_roi,
                     "is_violation": s.is_violation,
                     "is_captured": s.is_captured,
+                    "is_stationary": s.is_stationary,
+                    "velocity_px_s": s.velocity_px_s,
+                    "missed_seconds": round(s.missed_seconds, 2),
                     "missed_frames": s.missed_frames,
                     "confidence": s.confidence,
                 }
@@ -419,4 +507,3 @@ loitering_engine = LoiteringEngine(
     default_threshold_seconds=settings.DEFAULT_THRESHOLD_SECONDS,
     max_grace_seconds=settings.OCCLUSION_GRACE_SECONDS,
 )
-

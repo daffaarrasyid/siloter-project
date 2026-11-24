@@ -15,6 +15,7 @@ import {
   Edit3,
   Video,
   X,
+  Maximize2,
   MapPin,
   ChevronDown,
   Volume2,
@@ -79,6 +80,9 @@ export default function DashboardPage() {
   // State paginasi tabel (Revisi Item 7)
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(10);
+
+  // State modal perbesar CCTV
+  const [isFullscreenCctv, setIsFullscreenCctv] = useState<boolean>(false);
 
   // Modal verifikasi & edit plat manual
   const [activeVerifyEvent, setActiveVerifyEvent] = useState<ViolationEventItem | null>(null);
@@ -291,14 +295,35 @@ export default function DashboardPage() {
             if (data.is_final) {
               loadBackendData();
             }
-          } else if (data && data.event_id) {
+          } else if (data && data.event_type === "evidence_ready" && data.event_id) {
+            // Pembaruan URL gambar bukti Auto-Capture yang telah selesai diproses
+            setEvents((prev) =>
+              prev.map((ev) =>
+                ev.id === data.event_id
+                  ? { ...ev, evidenceImage: data.evidence_url || ev.evidenceImage }
+                  : ev
+              )
+            );
+            setActiveVerifyEvent((prev) =>
+              prev && prev.id === data.event_id
+                ? { ...prev, evidenceImage: data.evidence_url || prev.evidenceImage }
+                : prev
+            );
+          } else if (data && (data.event_type === "loitering_alert" || (!data.event_type && data.event_id))) {
+            const camName = data.camera_name || (
+              data.camera_code === "empang" ? "Jl. Djuanda - Empang" :
+              data.camera_code === "surken" ? "Jl. Djuanda - Suryakencana" :
+              data.camera_code === "balaikota" ? "Jl. Djuanda - Balaikota" :
+              "Jl. Djuanda - Empang"
+            );
+
             // Bunyikan suara alert chime jika audio tidak dimute
             if (soundEnabledRef.current) {
               playAlertChime();
             }
 
             toast.error(
-              `Pelanggaran Loitering Baru: ${data.vehicle_track_id} (${data.duration_seconds}d di ${data.camera_name})`
+              `Pelanggaran Loitering Baru: ${data.vehicle_track_id || "Kendaraan"} (${data.duration_seconds || 60}d di ${camName})`
             );
 
             loadBackendData();
@@ -315,6 +340,19 @@ export default function DashboardPage() {
       if (ws) ws.close();
     };
   }, []);
+
+  // Listener tombol Escape untuk menutup modal perbesar CCTV
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsFullscreenCctv(false);
+      }
+    };
+    if (isFullscreenCctv) {
+      window.addEventListener("keydown", handleKeyDown);
+    }
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isFullscreenCctv]);
 
   // Handler Verifikasi (Human-in-the-Loop)
   const handleValidateEvent = async (eventId: string, newStatus: "Valid" | "Invalid") => {
@@ -339,7 +377,8 @@ export default function DashboardPage() {
       validViolations: newStatus === "Valid" ? prev.validViolations + 1 : prev.validViolations,
     }));
 
-    toast.success(`Kejadian ${eventId} terkonfirmasi sebagai: ${newStatus}`);
+    const targetTrackId = events.find((ev) => ev.id === eventId)?.trackId || activeVerifyEvent?.trackId || "Kendaraan";
+    toast.success(`Kejadian ${targetTrackId} terkonfirmasi sebagai: ${newStatus}`);
     setActiveVerifyEvent(null);
   };
 
@@ -440,10 +479,16 @@ export default function DashboardPage() {
                   </div>
                 )}
 
-                {/* INDIKATOR FPS DI POJOK KANAN BAWAH (Item 5) */}
-                <div className="absolute bottom-3 right-3 bg-slate-900/85 backdrop-blur-xs text-white text-[10px] font-sans font-semibold px-2 py-0.5 rounded-md border border-slate-700/60 shadow-md pointer-events-none">
-                  FPS: 1.0 (BSW Fair-Use)
-                </div>
+                {/* TOMBOL PERBESAR VIDEO CCTV */}
+                <button
+                  type="button"
+                  onClick={() => setIsFullscreenCctv(true)}
+                  className="absolute bottom-3 right-3 bg-slate-900/80 hover:bg-slate-900 backdrop-blur-md text-white text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-700/70 shadow-md flex items-center gap-1.5 transition-all hover:scale-105 active:scale-95 cursor-pointer"
+                  title="Perbesar Layar CCTV"
+                >
+                  <Maximize2 className="w-3.5 h-3.5 text-slate-200" />
+                  <span>Perbesar</span>
+                </button>
               </div>
 
               {/* KETERANGAN TITIK CCTV DI BAWAH PLAYER (Sesuai Database - Revisi Item 5) */}
@@ -1026,6 +1071,55 @@ export default function DashboardPage() {
                   Simpan Plat
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL PERBESAR CCTV POP KE TENGAH DENGAN BACKGROUND BLUR AGAK GELAP */}
+      {isFullscreenCctv && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 sm:p-6 transition-all animate-in fade-in duration-200"
+          onClick={() => setIsFullscreenCctv(false)}
+        >
+          <div
+            className="relative w-full max-w-5xl bg-slate-950 rounded-2xl border border-slate-800 shadow-2xl overflow-hidden flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header Modal */}
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-800/80 bg-slate-900/60">
+              <div className="flex items-center gap-2.5">
+                <span className="relative flex h-2.5 w-2.5">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
+                </span>
+                <span className="text-sm font-semibold text-white tracking-tight">
+                  {currentCameraObj.fullName}
+                </span>
+                <span className="text-xs text-slate-400 border-l border-slate-700 pl-2.5">
+                  Live Feed Real-Time
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsFullscreenCctv(false)}
+                className="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+                title="Tutup (Esc)"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Video Container */}
+            <div className="relative aspect-video w-full bg-black flex items-center justify-center">
+              <img
+                src={streamUrl}
+                alt={`Live feed expanded ${currentCameraObj.fullName}`}
+                className="w-full h-full object-contain"
+                onError={(e) => {
+                  (e.target as HTMLImageElement).src = "/placeholder-angkot.jpg";
+                }}
+              />
             </div>
           </div>
         </div>

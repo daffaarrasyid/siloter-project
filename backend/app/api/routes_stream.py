@@ -54,8 +54,8 @@ async def mjpeg_frame_generator(camera_code: str):
                     + cached_frame_bytes + b"\r\n"
                 )
 
-            # Responsive polling interval: 0.5s checks allow clean 1 FPS transitions
-            await asyncio.sleep(0.5)
+            # Responsive polling interval: 0.15s checks allow near-instant delivery when frames update
+            await asyncio.sleep(0.15)
     except asyncio.CancelledError:
         logger.info(f"MJPEG client disconnected from camera '{code}'.")
     except Exception as e:

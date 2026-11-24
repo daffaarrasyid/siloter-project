@@ -10,6 +10,9 @@ import numpy as np
 
 from app.core.config import settings, BASE_DIR
 from app.schemas.payload_schemas import CameraCode, CameraStatus
+from app.services.detector_tracker import detector_service
+from app.services.loitering_engine import loitering_engine
+from app.services.capture_logger import capture_logger
 
 logger = logging.getLogger("siloter.stream_manager")
 
@@ -68,57 +71,126 @@ class CameraStreamWorker:
 
         # Concurrency primitives
         self._stop_event = threading.Event()
-        self._thread: Optional[threading.Thread] = None
+        self._thread: Optional[threading.Thread] = None         # Ingestion thread
+        self._ai_thread: Optional[threading.Thread] = None      # Decoupled AI inference thread
         self._frame_lock = threading.Lock()
-        self._latest_frame: Optional[np.ndarray] = None
+
+        # Raw Video Buffer (Ingest)
+        self._latest_frame: Optional[np.ndarray] = None          # Raw frame (backward-compatible)
+        self._latest_raw_frame: Optional[np.ndarray] = None      # Explicit raw frame
+        self._raw_frame_ts: float = 0.0                          # Monotonic timestamp
+        self._raw_frame_dt: Optional[datetime] = None            # UTC datetime
+        self._raw_frame_id: int = 0
+
+        # Annotated Video Buffer (AI Output & Sticky Overlay)
         self._latest_annotated_frame: Optional[np.ndarray] = None
+        self._annotated_frame_ts: float = 0.0                    # Monotonic timestamp
+        self._annotated_frame_dt: Optional[datetime] = None
+        self._annotated_frame_id: int = 0
+        self._last_processed_raw_id: int = -1
+        self._last_known_detections: List[Dict[str, Any]] = []
+
+        # Observability & Metrics (Section 4.F REVISI.md)
+        self.source_fps: float = 0.0
+        self.ai_inference_fps: float = 0.0
+        self.last_inference_ms: float = 0.0
+        self.last_frame_age_ms: float = 0.0
         self._fps_window: List[float] = []
+        self._ai_fps_window: List[float] = []
 
     def start(self) -> None:
-        """Starts the camera acquisition thread if not already running."""
+        """Starts both the camera acquisition and decoupled AI inference threads."""
         if self._thread is not None and self._thread.is_alive():
             logger.warning(f"[{self.camera_code}] Worker is already running.")
             return
 
         self._stop_event.clear()
+
+        # 1. Start video ingestion thread
         self._thread = threading.Thread(
             target=self._worker_loop,
-            name=f"Worker-{self.camera_code}",
+            name=f"Ingest-{self.camera_code}",
             daemon=True,
         )
         self._thread.start()
-        logger.info(f"[{self.camera_code}] Worker thread started.")
+
+        # 2. Start decoupled AI inference thread (target 1 FPS sampling)
+        self._ai_thread = threading.Thread(
+            target=self._ai_worker_loop,
+            name=f"AI-{self.camera_code}",
+            daemon=True,
+        )
+        self._ai_thread.start()
+
+        logger.info(f"[{self.camera_code}] Ingest and AI worker threads started.")
 
     def stop(self, timeout: float = 5.0) -> None:
-        """Signals the worker thread to terminate and waits for completion."""
-        logger.info(f"[{self.camera_code}] Stopping worker thread...")
+        """Signals both worker threads to terminate and waits for completion."""
+        logger.info(f"[{self.camera_code}] Stopping worker threads...")
         self._stop_event.set()
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=timeout)
+        if self._ai_thread is not None and self._ai_thread.is_alive():
+            self._ai_thread.join(timeout=timeout)
         self.status = CameraStatus.OFFLINE
         logger.info(f"[{self.camera_code}] Worker stopped successfully.")
 
     def get_latest_frame(self) -> Tuple[Optional[np.ndarray], Optional[datetime], CameraStatus]:
         """
-        Thread-safe retrieval of the most recent frame and its capture timestamp.
+        Thread-safe retrieval of the most recent raw ingested frame and its capture timestamp.
         Returns a tuple: (frame_bgr, timestamp, status).
         """
         with self._frame_lock:
-            if self._latest_frame is not None:
+            if self._latest_raw_frame is not None:
+                return self._latest_raw_frame.copy(), self.last_frame_timestamp, self.status
+            elif self._latest_frame is not None:
                 return self._latest_frame.copy(), self.last_frame_timestamp, self.status
             return None, self.last_frame_timestamp, self.status
 
     def get_latest_annotated_frame(self) -> Tuple[Optional[np.ndarray], Optional[datetime], CameraStatus]:
         """
-        Thread-safe retrieval of the latest frame enriched with ROI and bounding box overlays.
+        Thread-safe retrieval of the latest displayable frame with Sticky Overlay.
         Used for streaming MJPEG directly to Next.js <img> components.
+        Decoupled from AI inference (Opsi A - Sticky Overlay):
+        - If new raw frames arrive while AI is computing, applies the latest known detections
+          onto the newest raw frame so video moves forward monotonically without bounding box flicker.
+        - Never abruptly drops back to raw un-annotated frames.
         """
+        now_mono = time.monotonic()
         with self._frame_lock:
+            # 1. Sticky Overlay: Render last known vehicle detections on the newest raw frame
+            if self._latest_raw_frame is not None and self._last_known_detections:
+                raw_copy = self._latest_raw_frame.copy()
+                roi_contour = self.denormalize_polygon(self.roi_polygon) if (self.is_configured and len(self.roi_polygon) >= 3) else np.empty((0, 1, 2), dtype=np.int32)
+                timers = loitering_engine.vehicle_timers.get(self.camera_code, {})
+                loitering_engine._render_annotations(
+                    frame=raw_copy,
+                    detections=self._last_known_detections,
+                    timers=timers,
+                    roi_contour=roi_contour,
+                    threshold_seconds=self.threshold_seconds,
+                )
+                self.last_frame_age_ms = round((now_mono - self._raw_frame_ts) * 1000.0, 1)
+                return raw_copy, self._raw_frame_dt or self.last_frame_timestamp, self.status
+
+            # 2. If we have an annotated frame directly from AI
             if self._latest_annotated_frame is not None:
-                return self._latest_annotated_frame.copy(), self.last_frame_timestamp, self.status
-            elif self._latest_frame is not None:
-                return self._latest_frame.copy(), self.last_frame_timestamp, self.status
-            # If no frame available yet, generate clean control-room placeholder
+                self.last_frame_age_ms = round((now_mono - self._latest_annotated_ts) * 1000.0, 1)
+                return self._latest_annotated_frame.copy(), self._latest_annotated_dt or self.last_frame_timestamp, self.status
+
+            # 3. Initial startup before 1st AI detection cycle: show raw frame if available
+            if self._latest_raw_frame is not None:
+                raw_copy = self._latest_raw_frame.copy()
+                if self.is_configured and self.roi_polygon and len(self.roi_polygon) >= 3:
+                    roi_contour = self.denormalize_polygon(self.roi_polygon)
+                    if roi_contour.size > 0:
+                        overlay = raw_copy.copy()
+                        cv2.fillPoly(overlay, [roi_contour], (0, 160, 240))
+                        cv2.addWeighted(overlay, 0.22, raw_copy, 0.78, 0, raw_copy)
+                        cv2.polylines(raw_copy, [roi_contour], isClosed=True, color=(0, 215, 255), thickness=2, lineType=cv2.LINE_AA)
+                return raw_copy, self._raw_frame_dt or self.last_frame_timestamp, self.status
+
+            # 4. If no frame available yet, generate clean control-room placeholder
             placeholder = self._generate_placeholder_frame("Connecting to stream...")
             return placeholder, self.last_frame_timestamp, self.status
 
@@ -150,7 +222,11 @@ class CameraStreamWorker:
                 "status": self.status.value,
                 "is_fallback": self.status == CameraStatus.FALLBACK_MODE,
                 "resolution": {"width": self.width, "height": self.height},
-                "fps": round(self.current_fps, 2),
+                "fps": round(self.source_fps, 2),
+                "source_fps": round(self.source_fps, 2),
+                "ai_fps": round(self.ai_inference_fps, 2),
+                "inference_ms": self.last_inference_ms,
+                "frame_age_ms": self.last_frame_age_ms,
                 "frames_extracted": self.frame_count,
                 "last_frame_time": self.last_frame_timestamp.isoformat() if self.last_frame_timestamp else None,
                 "source": self.current_source,
@@ -218,7 +294,7 @@ class CameraStreamWorker:
                         self._set_status(CameraStatus.CONNECTED)
                         self.current_source = f"hls:{self.stream_url}"
                         self._update_dimensions(first_frame)
-                        self._store_frame(first_frame)
+                        self._store_raw_frame(first_frame)
 
                         # Reset backoff upon successful connection
                         backoff = self.initial_backoff
@@ -282,7 +358,7 @@ class CameraStreamWorker:
                 self._set_status(CameraStatus.OFFLINE)
                 self.current_source = None
                 placeholder = self._generate_placeholder_frame("Camera Offline - Source Unavailable")
-                self._store_frame(placeholder)
+                self._store_raw_frame(placeholder)
                 logger.warning(
                     f"[{self.camera_code}] No valid stream URL or fallback video found at {self.fallback_path}. "
                     f"Sleeping for {backoff:.1f}s before re-evaluating."
@@ -334,7 +410,7 @@ class CameraStreamWorker:
                 frame = latest_raw["frame"].copy()
 
                 self._update_dimensions(frame)
-                self._store_frame(frame)
+                self._store_raw_frame(frame)
 
                 # Strict 1 FPS throttling: compute elapsed time and sleep for remaining fraction of 1.0s
                 elapsed = time.time() - cycle_start
@@ -375,7 +451,7 @@ class CameraStreamWorker:
                     continue
 
             self._update_dimensions(frame)
-            self._store_frame(frame)
+            self._store_raw_frame(frame)
 
             elapsed = time.time() - cycle_start
             sleep_duration = max(0.0, self.target_interval - elapsed)
@@ -419,91 +495,157 @@ class CameraStreamWorker:
             self.width = w
             self.height = h
 
-    def _store_frame(self, frame: np.ndarray) -> None:
-        """Processes frame through detection & loitering pipeline, then caches in memory."""
-        now = datetime.now(timezone.utc)
-
-        # Run AI detection and loitering evaluation
-        annotated = frame
-        detected_count = 0
-        inside_count = 0
-        violation_count = 0
-
-        try:
-            from app.services.detector_tracker import detector_service
-            from app.services.loitering_engine import loitering_engine
-            from app.services.capture_logger import capture_logger
-
-            det_result = detector_service.detect_and_track(frame, camera_code=self.camera_code)
-            detections = det_result.get("detections", [])
-            detected_count = len(detections)
-
-            eval_result = loitering_engine.process_frame(
-                camera_code=self.camera_code,
-                frame=frame,
-                detections=detections,
-                roi_polygon=self.roi_polygon if self.is_configured else [],
-                threshold_seconds=self.threshold_seconds,
-            )
-
-            annotated = eval_result.annotated_frame
-            inside_count = len([s for s in eval_result.tracked_states if s.inside_roi])
-            violation_count = len(eval_result.active_violations)
-
-            # Auto-Capture & broadcast newly triggered violations
-            for violation in eval_result.new_violations:
-                record = capture_logger.log_and_broadcast_violation(
-                    camera_code=self.camera_code,
-                    camera_name=self.camera_name,
-                    vehicle_state=violation,
-                    annotated_frame=eval_result.annotated_frame,
-                    model_used=det_result.get("model_used", "YOLOv8s"),
-                    inference_ms=det_result.get("inference_ms", 0.0),
-                    threshold_seconds=self.threshold_seconds,
-                )
-                if record and record.get("id"):
-                    violation.event_id = record["id"]
-
-            # Heartbeat duration updates for active loitering vehicles (every 5 seconds)
-            for active_v in getattr(eval_result, "duration_updates", []):
-                if active_v.event_id:
-                    capture_logger.update_violation_duration(
-                        event_id=active_v.event_id,
-                        duration_seconds=active_v.duration_seconds,
-                        is_final=False,
-                        camera_code=self.camera_code,
-                    )
-
-            # Finalize total duration when vehicle departs the ROI
-            for departed_v in getattr(eval_result, "departed_violations", []):
-                if departed_v.event_id:
-                    capture_logger.update_violation_duration(
-                        event_id=departed_v.event_id,
-                        duration_seconds=departed_v.duration_seconds,
-                        is_final=True,
-                        camera_code=self.camera_code,
-                    )
-        except Exception as e:
-            logger.debug(f"[{self.camera_code}] CV pipeline evaluation notice: {e}")
-            annotated = frame
-
+    def _store_raw_frame(self, frame: np.ndarray) -> None:
+        """Stores the newly ingested raw frame in the thread-safe buffer without blocking on AI."""
+        now_dt = datetime.now(timezone.utc)
+        now_mono = time.monotonic()
         with self._frame_lock:
             self._latest_frame = frame
-            self._latest_annotated_frame = annotated
-            self.last_frame_timestamp = now
+            self._latest_raw_frame = frame
+            self._raw_frame_ts = now_mono
+            self._raw_frame_dt = now_dt
+            self._raw_frame_id += 1
+            self.last_frame_timestamp = now_dt
             self.frame_count += 1
-            self.detected_vehicles_count = detected_count
-            self.inside_roi_count = inside_count
-            self.active_violations_count = violation_count
 
-            # Update rolling FPS metric
-            curr_time = time.time()
-            self._fps_window.append(curr_time)
-            self._fps_window = [t for t in self._fps_window if curr_time - t <= 5.0]
+            # Update rolling source FPS metric
+            self._fps_window.append(now_mono)
+            self._fps_window = [t for t in self._fps_window if now_mono - t <= 5.0]
             if len(self._fps_window) > 1:
                 duration = self._fps_window[-1] - self._fps_window[0]
                 if duration > 0:
-                    self.current_fps = (len(self._fps_window) - 1) / duration
+                    self.source_fps = round((len(self._fps_window) - 1) / duration, 2)
+                    self.current_fps = self.source_fps
+
+    def _store_frame(self, frame: np.ndarray) -> None:
+        """Backward-compatibility alias for _store_raw_frame."""
+        self._store_raw_frame(frame)
+
+    def _ai_worker_loop(self) -> None:
+        """
+        Decoupled AI inference thread running at strict 1 FPS sampling.
+        Retrieves the latest ingested raw frame, runs YOLOv8s ONNX and ByteTrack,
+        evaluates loitering spatio-temporal rules, and stores the resulting annotated frame.
+        """
+        logger.info(f"[{self.camera_code}] Dedicated AI inference worker started.")
+        ai_interval = 1.0  # target 1 FPS
+
+        while not self._stop_event.is_set():
+            cycle_start = time.monotonic()
+
+            # 1. Thread-safely fetch the latest raw frame if new
+            raw_frame = None
+            raw_id = -1
+            raw_frame_ts = None
+            raw_frame_dt = None
+            with self._frame_lock:
+                if self._latest_raw_frame is not None and self._raw_frame_id != self._last_processed_raw_id:
+                    raw_frame = self._latest_raw_frame.copy()
+                    raw_id = self._raw_frame_id
+                    raw_frame_ts = self._raw_frame_ts
+                    raw_frame_dt = self._raw_frame_dt
+
+            if raw_frame is None:
+                # No new frame arrived yet, sleep briefly
+                if self._interruptible_sleep(0.05):
+                    break
+                continue
+
+            # 2. Execute Detection, Tracking, and Loitering evaluation (OUTSIDE the lock)
+            t0 = time.perf_counter()
+            annotated = raw_frame
+            detected_count = 0
+            inside_count = 0
+            violation_count = 0
+            inf_ms = 0.0
+
+            try:
+                det_result = detector_service.detect_and_track(raw_frame, camera_code=self.camera_code)
+                detections = det_result.get("detections", [])
+                detected_count = len(detections)
+
+                eval_result = loitering_engine.process_frame(
+                    camera_code=self.camera_code,
+                    frame=raw_frame,
+                    detections=detections,
+                    roi_polygon=self.roi_polygon if self.is_configured else [],
+                    threshold_seconds=self.threshold_seconds,
+                    frame_time_mono=raw_frame_ts,
+                    frame_time_dt=raw_frame_dt,
+                )
+
+                annotated = eval_result.annotated_frame
+                inside_count = len([s for s in eval_result.tracked_states if s.inside_roi])
+                violation_count = len(eval_result.active_violations)
+                inf_ms = (time.perf_counter() - t0) * 1000.0
+
+                # Auto-Capture & broadcast newly triggered violations
+                for violation in eval_result.new_violations:
+                    record = capture_logger.log_and_broadcast_violation(
+                        camera_code=self.camera_code,
+                        camera_name=self.camera_name,
+                        vehicle_state=violation,
+                        annotated_frame=eval_result.annotated_frame,
+                        model_used=det_result.get("model_used", "YOLOv8s"),
+                        inference_ms=det_result.get("inference_ms", inf_ms),
+                        threshold_seconds=self.threshold_seconds,
+                    )
+                    if record and record.get("id"):
+                        violation.event_id = record["id"]
+
+                # Heartbeat duration updates for active loitering vehicles (every 5 seconds)
+                for active_v in getattr(eval_result, "duration_updates", []):
+                    if active_v.event_id:
+                        capture_logger.update_violation_duration(
+                            event_id=active_v.event_id,
+                            duration_seconds=active_v.duration_seconds,
+                            is_final=False,
+                            camera_code=self.camera_code,
+                        )
+
+                # Finalize total duration when vehicle departs the ROI
+                for departed_v in getattr(eval_result, "departed_violations", []):
+                    if departed_v.event_id:
+                        capture_logger.update_violation_duration(
+                            event_id=departed_v.event_id,
+                            duration_seconds=departed_v.duration_seconds,
+                            is_final=True,
+                            camera_code=self.camera_code,
+                        )
+            except Exception as e:
+                logger.error(f"[{self.camera_code}] AI worker processing notice: {e}", exc_info=True)
+                annotated = raw_frame
+                inf_ms = (time.perf_counter() - t0) * 1000.0
+
+            # 3. Store annotated frame and update AI observability metrics
+            now_mono = time.monotonic()
+            now_dt = datetime.now(timezone.utc)
+            with self._frame_lock:
+                self._latest_annotated_frame = annotated
+                self._latest_annotated_ts = now_mono
+                self._latest_annotated_dt = now_dt
+                self._annotated_frame_id += 1
+                self._last_processed_raw_id = raw_id
+                self._last_known_detections = list(detections)
+
+                self.last_inference_ms = round(inf_ms, 2)
+                self.detected_vehicles_count = detected_count
+                self.inside_roi_count = inside_count
+                self.active_violations_count = violation_count
+
+                # Update rolling AI inference FPS metric
+                self._ai_fps_window.append(now_mono)
+                self._ai_fps_window = [t for t in self._ai_fps_window if now_mono - t <= 5.0]
+                if len(self._ai_fps_window) > 1:
+                    duration = self._ai_fps_window[-1] - self._ai_fps_window[0]
+                    if duration > 0:
+                        self.ai_inference_fps = round((len(self._ai_fps_window) - 1) / duration, 2)
+
+            # 4. Strict 1 FPS AI sampling sleep
+            elapsed = time.monotonic() - cycle_start
+            sleep_duration = max(0.0, ai_interval - elapsed)
+            if self._interruptible_sleep(sleep_duration):
+                break
 
     def _set_status(self, new_status: CameraStatus) -> None:
         """Updates camera status with logging on transition."""

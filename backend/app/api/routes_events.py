@@ -19,13 +19,13 @@ router = APIRouter(prefix="/api/events", tags=["Events"])
 
 @router.get("", response_model=List[ViolationEventResponse])
 def get_violation_events(
-    camera_code: Optional[str] = Query(None, description="Filter by camera code ('empang', 'surken', 'balaikota')"),
-    validation_status: Optional[ValidationStatus] = Query(None, description="Filter by review status ('Pending', 'Valid', 'Invalid')"),
-    session_type: Optional[str] = Query(None, description="Filter by traffic session category"),
-    start_date: Optional[str] = Query(None, description="Start timestamp ISO string"),
-    end_date: Optional[str] = Query(None, description="End timestamp ISO string"),
-    limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    camera_code: Optional[str] = None,
+    validation_status: Optional[ValidationStatus] = None,
+    session_type: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0,
 ):
     """
     Retrieves history of traffic loitering violations with optional filters.

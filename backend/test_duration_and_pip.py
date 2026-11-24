@@ -60,14 +60,15 @@ def test_dynamic_duration_lifecycle():
         "confidence": 0.95
     }]
 
-    # Step 1: Simulate 1-4 seconds inside ROI (no violation yet)
-    for sec in range(1, 5):
+    # Step 1: Simulate 0-4 seconds inside ROI (no violation yet)
+    for sec in range(0, 5):
         res = engine.process_frame(
             camera_code="test_cam",
             frame=frame,
             detections=detections,
             roi_polygon=roi,
             threshold_seconds=5,
+            frame_time_mono=float(sec),
         )
         assert len(res.new_violations) == 0, f"No violation should trigger at {sec}s"
         assert len(res.duration_updates) == 0
@@ -79,6 +80,7 @@ def test_dynamic_duration_lifecycle():
         detections=detections,
         roi_polygon=roi,
         threshold_seconds=5,
+        frame_time_mono=5.0,
     )
     assert len(res.new_violations) == 1, "Violation must trigger at 5s threshold"
     violation = res.new_violations[0]
@@ -97,6 +99,7 @@ def test_dynamic_duration_lifecycle():
             detections=detections,
             roi_polygon=roi,
             threshold_seconds=5,
+            frame_time_mono=float(sec),
         )
         assert len(res.new_violations) == 0, "No duplicate new_violations allowed"
         assert len(res.duration_updates) == 0, "No heartbeat before 5-second pulse"
@@ -108,6 +111,7 @@ def test_dynamic_duration_lifecycle():
         detections=detections,
         roi_polygon=roi,
         threshold_seconds=5,
+        frame_time_mono=10.0,
     )
     assert len(res.duration_updates) == 1, "Heartbeat duration update must trigger at 10s"
     update_item = res.duration_updates[0]
@@ -115,24 +119,27 @@ def test_dynamic_duration_lifecycle():
     assert update_item.event_id == "test-uuid-event-12345"
     print(f"      Heartbeat pulse verified: duration updated dynamically to {update_item.duration_seconds}s")
 
-    # Step 5: Vehicle departs ROI (empty detections for 4 frames > max_grace_seconds of 3)
-    for _ in range(3):
+    # Step 5: Vehicle departs ROI (empty detections for frames > max_grace_seconds of 3)
+    # At t=11.0, 12.0: within grace period
+    for sec_off in [11.0, 12.0]:
         res = engine.process_frame(
             camera_code="test_cam",
             frame=frame,
             detections=[],
             roi_polygon=roi,
             threshold_seconds=5,
+            frame_time_mono=sec_off,
         )
         assert len(res.departed_violations) == 0, "Grace period active, not yet departed"
 
-    # 4th absent frame exceeds grace period -> Departure event triggers!
+    # At t=14.0 (> 3.0s elapsed since t=10.0) -> Departure event triggers!
     res = engine.process_frame(
         camera_code="test_cam",
         frame=frame,
         detections=[],
         roi_polygon=roi,
         threshold_seconds=5,
+        frame_time_mono=14.0,
     )
     assert len(res.departed_violations) == 1, "Vehicle departure must trigger final duration update"
     departed = res.departed_violations[0]

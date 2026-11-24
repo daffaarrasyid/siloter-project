@@ -282,18 +282,47 @@ export default function VerificationPage() {
                 ? { ...prev, durationSeconds: data.duration_seconds }
                 : prev
             );
-          } else if (data && data.event_id) {
+          } else if (data && data.event_type === "evidence_ready" && data.event_id) {
+            // Pembaruan URL gambar bukti Auto-Capture yang telah selesai diproses di background worker
+            setItems((prev) =>
+              prev.map((it) =>
+                it.id === data.event_id
+                  ? {
+                      ...it,
+                      evidenceUrl: data.evidence_url || it.evidenceUrl,
+                      cropUrl: data.evidence_url || it.cropUrl,
+                    }
+                  : it
+              )
+            );
+            setSelectedItem((prev) =>
+              prev && prev.id === data.event_id
+                ? {
+                    ...prev,
+                    evidenceUrl: data.evidence_url || prev.evidenceUrl,
+                    cropUrl: data.evidence_url || prev.cropUrl,
+                  }
+                : prev
+            );
+          } else if (data && (data.event_type === "loitering_alert" || (!data.event_type && data.event_id))) {
+            const camName = data.camera_name || (
+              data.camera_code === "empang" ? "Jl. Djuanda - Empang" :
+              data.camera_code === "surken" ? "Jl. Djuanda - Suryakencana" :
+              data.camera_code === "balaikota" ? "Jl. Djuanda - Balaikota" :
+              "Jl. Djuanda - Empang"
+            );
+
             playAlertChime();
             toast.error(
-              `Pelanggaran Baru Masuk Antrean: ${data.vehicle_track_id} (${data.camera_name})`
+              `Pelanggaran Baru Masuk Antrean: ${data.vehicle_track_id || "Kendaraan"} (${camName})`
             );
 
             const newItem: VerificationItem = {
               id: data.event_id,
               trackId: data.vehicle_track_id || "TRK-0001",
               cameraCode: data.camera_code || "empang",
-              cameraName: data.camera_name || "Jl. Djuanda - Empang",
-              cameraLabel: data.camera_name || "Jl. Djuanda - Empang",
+              cameraName: camName,
+              cameraLabel: camName,
               detectedAt:
                 new Date().toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" }) +
                 `, ` +
@@ -313,7 +342,12 @@ export default function VerificationPage() {
               aiConfidence: 94.5,
             };
 
-            setItems((prev) => [newItem, ...prev]);
+            setItems((prev) => {
+              if (prev.some((it) => it.id === data.event_id)) {
+                return prev;
+              }
+              return [newItem, ...prev];
+            });
             setKpiStats((prev) => ({
               ...prev,
               totalToday: prev.totalToday + 1,
@@ -530,7 +564,7 @@ export default function VerificationPage() {
 
                 {/* List Item Antrean */}
                 <div className="space-y-2.5">
-                  {items
+                  {Array.from(new Map(items.map((it) => [it.id, it])).values())
                     .slice((queuePage - 1) * queuePageSize, queuePage * queuePageSize)
                     .map((it) => {
                     const isSelected = selectedItem.id === it.id;

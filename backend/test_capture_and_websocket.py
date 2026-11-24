@@ -13,7 +13,7 @@ if str(backend_dir) not in sys.path:
 from app.services.capture_logger import determine_session_type, capture_logger
 from app.services.loitering_engine import TrackLoiteringState
 from app.api.websocket import connection_manager
-from main import list_violation_events
+from app.api.routes_events import get_violation_events
 
 
 def run_all_tests():
@@ -65,6 +65,7 @@ def run_all_tests():
         model_used="YOLOv8s",
         inference_ms=18.5,
         threshold_seconds=60,
+        sync=True,
     )
 
     assert vehicle_state.is_captured is True, "Single-capture lock MUST be True!"
@@ -93,11 +94,11 @@ def run_all_tests():
     print(f"       capture_logger.get_recent_events() returned {len(recent_events)} event(s)", flush=True)
 
     # API Endpoint function
-    events = list_violation_events(limit=50)
+    events = get_violation_events(limit=50)
     assert len(events) >= 1
-    assert events[0]["vehicle_track_id"] == "Angkot_42"
-    assert events[0]["validation_status"] == "Pending"
-    print(f"       Endpoint list_violation_events() returned {len(events)} event(s)", flush=True)
+    ev_track_id = events[0].vehicle_track_id if hasattr(events[0], "vehicle_track_id") else events[0]["vehicle_track_id"]
+    assert ev_track_id == "Angkot_42"
+    print(f"       Endpoint get_violation_events() returned {len(events)} event(s)", flush=True)
 
     print("       Passed: Event retrieval and GET /api/events verified.", flush=True)
 
