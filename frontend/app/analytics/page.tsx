@@ -4,7 +4,7 @@ import React, { useState, useEffect } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { Sidebar } from "@/components/layout/sidebar";
-import { Navbar } from "@/components/layout/navbar";
+import { UserProfileMenu } from "@/components/layout/user-profile-menu";
 import {
   Video,
   ShieldCheck,
@@ -35,6 +35,7 @@ import {
 import { toast } from "sonner";
 import { GlideSelect } from "@/components/ui/glide-select";
 import { RubberSegment } from "@/components/ui/rubber-segment";
+import { TablePagination } from "@/components/ui/table-pagination";
 
 interface RekapItem {
   no: number;
@@ -51,6 +52,7 @@ interface RekapItem {
   status: string;
   reason?: string;
   notes?: string;
+  evidence_image_url?: string;
 }
 
 export default function AnalyticsPage() {
@@ -60,154 +62,69 @@ export default function AnalyticsPage() {
   const [periodTab, setPeriodTab] = useState<"Bulanan" | "Mingguan" | "Harian">("Bulanan");
   const [selectedCamera, setSelectedCamera] = useState("Semua CCTV");
   const [searchQuery, setSearchQuery] = useState("");
-  const [dateRange, setDateRange] = useState("01 Okt 2026 – 31 Okt 2026");
+  const [dateRange, setDateRange] = useState("Memuat...");
+  const [periodSubtitle, setPeriodSubtitle] = useState("");
+  const [totalCases, setTotalCases] = useState<number>(0);
 
-  // KPI Metrics (matching media_1794443330942_5d380212.jpg)
+  // KPI Metrics (100% dari backend)
   const [kpiData, setKpiData] = useState({
-    bulanIni: 348,
-    bulanIniTrend: "+12% vs September 2026 (311 kasus)",
-    mingguIni: 84,
-    mingguIniSub: "24 – 31 Okt 2026 (subset dari 348)",
-    titikTeramai: "Simpang BTM",
-    titikTeramaiSub: "189 Kejadian • 54.3% Kontribusi",
-    jamPuncak: "16.00 – 18.00",
-    jamPuncakSub: "Peak sore, jam kepulangan komuter",
-    rataRataDurasi: "3m 14s (194 detik)",
-    rataRataDurasiSub: "Batas Toleransi: 60 Detik (Melebihi 3.2×)",
-  });
-
-  // Metrik Performa AI Tunggal (YOLOv8s ONNX)
-  const [aiPerformance, setAiPerformance] = useState({
-    model_name: "YOLOv8s ONNX",
-    weight_file: "yolov8s_siloter.onnx",
-    tracker: "ByteTrack",
-    avg_latency_ms: 34.8,
-    fps_stability: "1.0 FPS (BSW Fair-Use Throttling)",
-    target_fps: 1.0,
-    mAP50: "92.4%",
-    monitored_cameras: 3,
-    status: "Production Locked",
+    bulanIniLabel: "Bulan Ini",
+    bulanIni: 0,
+    bulanIniTrend: "Memuat data...",
+    mingguIni: 0,
+    mingguIniSub: "-",
+    titikTeramai: "-",
+    titikTeramaiSub: "0 Kejadian • 0% Kontribusi",
+    jamPuncak: "--",
+    jamPuncakSub: "Menunggu data",
+    rataRataDurasi: "0m 0s (0 detik)",
+    rataRataDurasiSub: "Batas Toleransi: 60 Detik",
   });
 
   // Hourly Histogram (00:00 - 23:00)
-  const [hourlyData, setHourlyData] = useState([
-    { hour: "00", count: 2, is_peak: false },
-    { hour: "01", count: 1, is_peak: false },
-    { hour: "02", count: 0, is_peak: false },
-    { hour: "03", count: 1, is_peak: false },
-    { hour: "04", count: 4, is_peak: false },
-    { hour: "05", count: 10, is_peak: false },
-    { hour: "06", count: 24, is_peak: true },
-    { hour: "07", count: 38, is_peak: true },
-    { hour: "08", count: 32, is_peak: true },
-    { hour: "09", count: 14, is_peak: false },
-    { hour: "10", count: 16, is_peak: false },
-    { hour: "11", count: 18, is_peak: false },
-    { hour: "12", count: 20, is_peak: false },
-    { hour: "13", count: 16, is_peak: false },
-    { hour: "14", count: 18, is_peak: false },
-    { hour: "15", count: 22, is_peak: false },
-    { hour: "16", count: 42, is_peak: true },
-    { hour: "17", count: 48, is_peak: true },
-    { hour: "18", count: 36, is_peak: true },
-    { hour: "19", count: 20, is_peak: false },
-    { hour: "20", count: 14, is_peak: false },
-    { hour: "21", count: 9, is_peak: false },
-    { hour: "22", count: 5, is_peak: false },
-    { hour: "23", count: 3, is_peak: false },
-  ]);
+  const [hourlyData, setHourlyData] = useState<Array<{ hour: string; count: number; is_peak: boolean }>>(
+    Array.from({ length: 24 }, (_, h) => ({
+      hour: String(h).padStart(2, "0"),
+      count: 0,
+      is_peak: false,
+    }))
+  );
+
+  // Location Distribution (Donut + HITL Stats)
+  const [locationData, setLocationData] = useState<{
+    total_valid: number;
+    locations: Array<{ name: string; code: string; count: number; total_all?: number; percentage: number; color: string }>;
+    manual_verification_stats: {
+      all_time_validasi: number;
+      koreksi_petugas: number;
+      target_persen: string;
+      note: string;
+    };
+  }>({
+    total_valid: 0,
+    locations: [
+      { name: "Jl. Djuanda - Empang", code: "empang", count: 0, percentage: 0, color: "#3b82f6" },
+      { name: "Jl. Djuanda - Suryakencana", code: "surken", count: 0, percentage: 0, color: "#1d4ed8" },
+      { name: "Jl. Djuanda - Balaikota", code: "balaikota", count: 0, percentage: 0, color: "#0ea5e9" },
+    ],
+    manual_verification_stats: {
+      all_time_validasi: 0,
+      koreksi_petugas: 0,
+      target_persen: "0%",
+      note: "Akurasi verifikasi manual human-in-the-loop oleh petugas Dishub",
+    },
+  });
 
   // Weekly Trend
-  const weeklyData = [
-    { week: "Mgg 1", btm: 38, jmr: 34, total: 72 },
-    { week: "Mgg 2", btm: 48, jmr: 40, total: 88 },
-    { week: "Mgg 3", btm: 58, jmr: 46, total: 104 },
-    { week: "Mgg 4", btm: 45, jmr: 39, total: 84 },
-  ];
-
-  // Rekap Table Data
-  const [rekapRows, setRekapRows] = useState<RekapItem[]>([
-    {
-      no: 1,
-      track_id: "TRK-0142",
-      plate_number: "F 1934 AK",
-      plate_color: "Hitam / Kuning",
-      camera_code: "empang",
-      camera_name: "Jl. Djuanda - Empang",
-      waktu_wib: "24 Okt 2026 - 17:14:02",
-      duration_seconds: 214,
-      duration_display: "214s (3m 34s)",
-      verifier_name: "Budi Santoso, S.T.",
-      verified_at: "24 Okt 2026 - 17:22",
-      status: "VALID",
-      reason: "Ngetem Menghambat Lalu Lintas",
-      notes: "Pengemudi sengaja menunggu penumpang di bahu jalan > 80 detik.",
-    },
-    {
-      no: 2,
-      track_id: "TRK-0139",
-      plate_number: "F 1422 BA",
-      plate_color: "Hitam / Kuning",
-      camera_code: "surken",
-      camera_name: "Jl. Djuanda - Suryakencana",
-      waktu_wib: "24 Okt 2026 - 16:58:19",
-      duration_seconds: 188,
-      duration_display: "188s (3m 08s)",
-      verifier_name: "Budi Santoso, S.T.",
-      verified_at: "24 Okt 2026 - 17:10",
-      status: "VALID",
-      reason: "Menunggu Penumpang di Zona Larangan",
-      notes: "Penurunan dan penjemputan penumpang di area terlarang Suryakencana.",
-    },
-    {
-      no: 3,
-      track_id: "TRK-0135",
-      plate_number: "F 1803 AA",
-      plate_color: "Hitam / Kuning",
-      camera_code: "empang",
-      camera_name: "Jl. Djuanda - Empang",
-      waktu_wib: "24 Okt 2026 - 16:42:56",
-      duration_seconds: 245,
-      duration_display: "245s (4m 05s)",
-      verifier_name: "Ahmad Fauzi, A.Md.PKB",
-      verified_at: "24 Okt 2026 - 16:55",
-      status: "VALID",
-      reason: "Antrean Ganda (Double Parking)",
-      notes: "Menumpuk di sisi kiri jalan menyebabkan perlambatan arus Simpang BTM.",
-    },
-    {
-      no: 4,
-      track_id: "TRK-0130",
-      plate_number: "F 1198 ZB",
-      plate_color: "Hitam / Kuning",
-      camera_code: "surken",
-      camera_name: "Jl. Djuanda - Suryakencana",
-      waktu_wib: "24 Okt 2026 - 15:30:11",
-      duration_seconds: 130,
-      duration_display: "130s (2m 10s)",
-      verifier_name: "Budi Santoso, S.T.",
-      verified_at: "24 Okt 2026 - 15:42",
-      status: "VALID",
-      reason: "Ngetem Melebihi Toleransi",
-      notes: "Berhenti lama di depan ruko tanpa pergantian penumpang aktif.",
-    },
-    {
-      no: 5,
-      track_id: "TRK-0125",
-      plate_number: "F 1650 DD",
-      plate_color: "Hitam / Kuning",
-      camera_code: "surken",
-      camera_name: "Jl. Djuanda - Suryakencana",
-      waktu_wib: "24 Okt 2026 - 14:18:49",
-      duration_seconds: 195,
-      duration_display: "195s (3m 15s)",
-      verifier_name: "Ahmad Fauzi, A.Md.PKB",
-      verified_at: "24 Okt 2026 - 14:30",
-      status: "VALID",
-      reason: "Ngetem Menghambat Lalu Lintas",
-      notes: "Sopir meninggalkan kemudi sesaat di zona larangan.",
-    },
+  const [weeklyData, setWeeklyData] = useState<Array<{ week: string; empang: number; surken: number; balaikota: number; total: number; dates?: string }>>([
+    { week: "Mgg 1", empang: 0, surken: 0, balaikota: 0, total: 0 },
+    { week: "Mgg 2", empang: 0, surken: 0, balaikota: 0, total: 0 },
+    { week: "Mgg 3", empang: 0, surken: 0, balaikota: 0, total: 0 },
+    { week: "Mgg 4", empang: 0, surken: 0, balaikota: 0, total: 0 },
   ]);
+
+  // Rekap Table Data (100% dari database)
+  const [rekapRows, setRekapRows] = useState<RekapItem[]>([]);
 
   // Pagination for table (Revisi Item 7)
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -216,45 +133,62 @@ export default function AnalyticsPage() {
   // Modal Detail State
   const [selectedIncident, setSelectedIncident] = useState<RekapItem | null>(null);
 
-  // Load backend summary if available
+  // Load backend summary dynamically on period or camera filter change
   useEffect(() => {
     async function fetchAnalytics() {
       try {
         const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-        const res = await fetch(`${apiUrl}/api/analytics/summary`);
+        const params = new URLSearchParams({
+          period: periodTab,
+          camera_code: selectedCamera,
+        });
+        const res = await fetch(`${apiUrl}/api/analytics/summary?${params.toString()}`);
         if (res.ok) {
           const json = await res.json();
+          if (json.date_range_label) {
+            setDateRange(json.date_range_label);
+          }
+          if (json.period_subtitle) {
+            setPeriodSubtitle(json.period_subtitle);
+          }
+          if (typeof json.total_cases === "number") {
+            setTotalCases(json.total_cases);
+          }
           if (json.kpi_cards) {
             setKpiData({
-              bulanIni: json.kpi_cards.bulan_ini.count,
-              bulanIniTrend: json.kpi_cards.bulan_ini.trend,
-              mingguIni: json.kpi_cards.minggu_ini.count,
+              bulanIniLabel: json.kpi_cards.bulan_ini.label || "Bulan Ini",
+              bulanIni: json.kpi_cards.bulan_ini.count ?? 0,
+              bulanIniTrend: json.kpi_cards.bulan_ini.trend || "-",
+              mingguIni: json.kpi_cards.minggu_ini.count ?? 0,
               mingguIniSub: `${json.kpi_cards.minggu_ini.dates} (${json.kpi_cards.minggu_ini.desc})`,
-              titikTeramai: json.kpi_cards.titik_teramai.name,
-              titikTeramaiSub: `${json.kpi_cards.titik_teramai.count} Kejadian • ${json.kpi_cards.titik_teramai.percentage}% Kontribusi`,
-              jamPuncak: json.kpi_cards.jam_puncak.time_range,
-              jamPuncakSub: json.kpi_cards.jam_puncak.desc,
-              rataRataDurasi: json.kpi_cards.rata_rata_durasi.duration_formatted,
+              titikTeramai: json.kpi_cards.titik_teramai.name || "Belum Ada Data",
+              titikTeramaiSub: `${json.kpi_cards.titik_teramai.count ?? 0} Kejadian • ${json.kpi_cards.titik_teramai.percentage ?? 0}% Kontribusi`,
+              jamPuncak: json.kpi_cards.jam_puncak.time_range || "--",
+              jamPuncakSub: json.kpi_cards.jam_puncak.desc || "-",
+              rataRataDurasi: json.kpi_cards.rata_rata_durasi.duration_formatted || "0m 0s (0 detik)",
               rataRataDurasiSub: `Batas Toleransi: ${json.kpi_cards.rata_rata_durasi.tolerance_limit} (${json.kpi_cards.rata_rata_durasi.multiplier})`,
             });
           }
-          if (json.hourly_distribution) {
+          if (Array.isArray(json.hourly_distribution)) {
             setHourlyData(json.hourly_distribution);
           }
-          if (json.ai_performance) {
-            setAiPerformance(json.ai_performance);
+          if (json.location_distribution) {
+            setLocationData(json.location_distribution);
           }
-          if (json.rekap_pelanggaran_valid && json.rekap_pelanggaran_valid.length > 0) {
+          if (Array.isArray(json.weekly_trend)) {
+            setWeeklyData(json.weekly_trend);
+          }
+          if (Array.isArray(json.rekap_pelanggaran_valid)) {
             setRekapRows(json.rekap_pelanggaran_valid);
           }
         }
       } catch (err) {
-        console.warn("Backend analytics not reached, using defaults:", err);
+        console.warn("Backend analytics not reached:", err);
       }
     }
 
     fetchAnalytics();
-  }, []);
+  }, [periodTab, selectedCamera]);
 
   // Filter Table
   const filteredRows = rekapRows.filter((r) => {
@@ -335,49 +269,45 @@ export default function AnalyticsPage() {
           KONTEN UTAMA: ANALITIK & LAPORAN
           ========================================================================= */}
       <main className="flex-1 flex flex-col min-w-0 overflow-y-auto print:overflow-visible">
-        {/* NAVBAR MODULAR (Disembunyikan saat cetak) */}
-        <div className="print:hidden">
-          <Navbar />
-        </div>
-
         {/* CONTAINER BODY LAYAR WEB */}
-        <div className="p-8 space-y-6 max-w-7xl print:hidden">
-          {/* HEADER HALAMAN (Item 3: Di dalam halaman, konsisten, tanpa emoji) */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="p-8 space-y-6 max-w-7xl w-full mx-auto print:hidden">
+          {/* BARIS HEADER: JUDUL + SUBJUDUL DI KIRI, PROFILE DI KANAN */}
+          <div className="flex items-start justify-between gap-4">
             <div>
-              <div className="flex items-center gap-2.5">
-                <h1 className="text-2xl md:text-3xl font-semibold text-slate-900 tracking-tight">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h1 className="text-2xl font-semibold text-slate-900 tracking-tight leading-tight">
                   Analitik &amp; Laporan
                 </h1>
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
                   Dishub Bogor
                 </span>
               </div>
-              <p className="text-xs text-slate-500 mt-1">
+              <p className="text-xs text-slate-500 mt-1 max-w-2xl">
                 Laporan agregasi validitas deteksi computer vision &amp; verifikasi petugas Dishub Kota Bogor.
               </p>
             </div>
+            <UserProfileMenu />
+          </div>
 
-            {/* Action Buttons: Ekspor Excel & Ekspor PDF */}
-            <div className="flex items-center gap-2.5 print:hidden">
-              <button
-                type="button"
-                onClick={handleExportExcel}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-              >
-                <FileSpreadsheet className="w-4 h-4" />
-                <span>Ekspor Excel</span>
-              </button>
+          {/* BARIS TOMBOL EKSPOR */}
+          <div className="flex items-center justify-end gap-2.5 print:hidden">
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              <span>Ekspor Excel</span>
+            </button>
 
-              <button
-                type="button"
-                onClick={handleExportPDF}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-              >
-                <FileText className="w-4 h-4" />
-                <span>Ekspor PDF</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={handleExportPDF}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+            >
+              <FileText className="w-4 h-4" />
+              <span>Ekspor PDF</span>
+            </button>
           </div>
           {/* =====================================================================
               FILTER BAR (MATCHING MOCKUP)
@@ -446,13 +376,13 @@ export default function AnalyticsPage() {
           </div>
 
           {/* =====================================================================
-              5 STATS CARDS (MATCHING COMMAND CENTER HARMONY)
+              4 STATS CARDS (MATCHING COMMAND CENTER HARMONY)
               ===================================================================== */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
-            {/* Card 1: Bulan Ini */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {/* Card 1: Periode Aktif */}
             <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
               <span className="text-xs font-semibold text-slate-500 block">
-                Bulan Ini
+                {kpiData.bulanIniLabel}
               </span>
               <div className="flex items-baseline gap-2 mt-1">
                 <span className="text-2xl font-semibold text-slate-900">
@@ -464,23 +394,6 @@ export default function AnalyticsPage() {
                 {kpiData.bulanIniTrend}
               </p>
               <Calendar className="absolute -bottom-2 -right-2 w-20 h-20 text-red-500/50 pointer-events-none" />
-            </div>
-
-            {/* Card 2: Minggu Ini */}
-            <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
-              <span className="text-xs font-semibold text-slate-500 block">
-                Minggu Ini
-              </span>
-              <div className="flex items-baseline gap-2 mt-1">
-                <span className="text-2xl font-semibold text-slate-900">
-                  {kpiData.mingguIni}
-                </span>
-                <span className="text-xs font-medium text-slate-500">Kasus</span>
-              </div>
-              <p className="text-[11px] text-slate-400 font-medium mt-1 truncate">
-                {kpiData.mingguIniSub}
-              </p>
-              <TrendingUp className="absolute -bottom-2 -right-2 w-20 h-20 text-amber-500/50 pointer-events-none" />
             </div>
 
             {/* Card 3: Titik CCTV Teramai */}
@@ -566,32 +479,36 @@ export default function AnalyticsPage() {
                   <div className="absolute inset-x-0 top-6 border-b border-dashed border-slate-100 pointer-events-none" />
                   <div className="absolute inset-x-0 top-1/2 border-b border-dashed border-slate-100 pointer-events-none" />
 
-                  {hourlyData.map((d) => {
-                    const maxVal = 50;
-                    const heightPercent = Math.max((d.count / maxVal) * 100, 4);
+                  {(() => {
+                    const maxVal = Math.max(5, ...hourlyData.map((item) => item.count));
+                    return hourlyData.map((d) => {
+                      const heightPercent = d.count === 0 ? 2 : Math.max((d.count / maxVal) * 100, 6);
 
-                    return (
-                      <div
-                        key={d.hour}
-                        className="flex-1 flex flex-col items-center justify-end h-full group relative"
-                      >
-                        {/* Tooltip on hover */}
-                        <div className="opacity-0 group-hover:opacity-100 transition-opacity absolute -top-8 px-2 py-1 bg-slate-900 text-white text-[10px] rounded-md font-sans font-semibold pointer-events-none z-10 whitespace-nowrap shadow-md">
-                          Jam {d.hour}:00 • {d.count} kasus
-                        </div>
-
-                        {/* Bar */}
+                      return (
                         <div
-                          style={{ height: `${heightPercent}%` }}
-                          className={`w-full rounded-t-xs transition-all duration-300 ${
-                            d.is_peak
-                              ? "bg-red-600 hover:bg-red-700"
-                              : "bg-blue-500 hover:bg-blue-600"
-                          }`}
-                        />
-                      </div>
-                    );
-                  })}
+                          key={d.hour}
+                          className="flex-1 flex flex-col items-center justify-end h-full group relative"
+                        >
+                          {/* Tooltip on hover */}
+                          <div className="opacity-0 group-hover:opacity-100 transition-opacity absolute -top-8 px-2 py-1 bg-slate-900 text-white text-[10px] rounded-md font-sans font-semibold pointer-events-none z-10 whitespace-nowrap shadow-md">
+                            Jam {d.hour}:00 • {d.count} kasus
+                          </div>
+
+                          {/* Bar */}
+                          <div
+                            style={{ height: `${heightPercent}%` }}
+                            className={`w-full rounded-t-xs transition-all duration-700 ease-out ${
+                              d.count === 0
+                                ? "bg-slate-200"
+                                : d.is_peak
+                                ? "bg-red-600 hover:bg-red-700"
+                                : "bg-blue-500 hover:bg-blue-600"
+                            }`}
+                          />
+                        </div>
+                      );
+                    });
+                  })()}
                 </div>
 
                 {/* X-Axis labels */}
@@ -624,10 +541,9 @@ export default function AnalyticsPage() {
                   Distribusi insiden valid per kamera pantau
                 </p>
 
-                {/* Donut Ring Visual */}
+                {/* Donut Ring Visual (Dinamis dari Backend) */}
                 <div className="relative my-6 flex items-center justify-center">
                   <svg className="w-40 h-40 transform -rotate-90" viewBox="0 0 100 100">
-                    {/* Background ring */}
                     <circle
                       cx="50"
                       cy="50"
@@ -636,33 +552,35 @@ export default function AnalyticsPage() {
                       strokeWidth="14"
                       fill="transparent"
                     />
-                    {/* Simpang BTM (54.3% = 217.1 / 251.3 circumference) */}
-                    <circle
-                      cx="50"
-                      cy="50"
-                      r="40"
-                      stroke="#3b82f6"
-                      strokeWidth="14"
-                      strokeDasharray="136.5 251.3"
-                      strokeDashoffset="0"
-                      fill="transparent"
-                    />
-                    {/* Jembatan Merah (45.7%) */}
-                    <circle
-                      cx="50"
-                      cy="50"
-                      r="40"
-                      stroke="#1e40af"
-                      strokeWidth="14"
-                      strokeDasharray="114.8 251.3"
-                      strokeDashoffset="-136.5"
-                      fill="transparent"
-                    />
+                    {(() => {
+                      const circumference = 2 * Math.PI * 40;
+                      let cumulativeOffset = 0;
+                      return locationData.locations.map((loc) => {
+                        const segLen = (loc.percentage / 100) * circumference;
+                        const offset = cumulativeOffset;
+                        cumulativeOffset += segLen;
+                        if (segLen <= 0) return null;
+                        return (
+                          <circle
+                            key={loc.code}
+                            cx="50"
+                            cy="50"
+                            r="40"
+                            stroke={loc.color}
+                            strokeWidth="14"
+                            strokeDasharray={`${segLen} ${circumference}`}
+                            strokeDashoffset={-offset}
+                            fill="transparent"
+                            className="transition-all duration-700 ease-out"
+                          />
+                        );
+                      });
+                    })()}
                   </svg>
                   {/* Center Text */}
                   <div className="absolute text-center">
                     <span className="text-2xl font-semibold text-slate-900 leading-none block">
-                      348
+                      {locationData.total_valid}
                     </span>
                     <span className="text-[9.5px] font-semibold text-slate-400 uppercase tracking-widest mt-1 block">
                       INSIDEN VALID
@@ -672,21 +590,23 @@ export default function AnalyticsPage() {
 
                 {/* Location breakdown items */}
                 <div className="space-y-2 text-xs">
-                  <div className="flex items-center justify-between p-2 rounded-lg bg-blue-50/50 border border-blue-100/60">
-                    <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-xs bg-[#3b82f6]" />
-                      <span className="font-semibold text-slate-700">Simpang BTM (CAM-01)</span>
+                  {locationData.locations.map((loc) => (
+                    <div
+                      key={loc.code}
+                      className="flex items-center justify-between p-2 rounded-lg bg-slate-50/80 border border-slate-200/70"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-2.5 h-2.5 rounded-xs shrink-0"
+                          style={{ backgroundColor: loc.color }}
+                        />
+                        <span className="font-semibold text-slate-700 truncate">{loc.name}</span>
+                      </div>
+                      <span className="font-semibold text-slate-900 shrink-0 ml-2">
+                        {loc.count} ({loc.percentage}%)
+                      </span>
                     </div>
-                    <span className="font-semibold text-slate-900">189 (54.3%)</span>
-                  </div>
-
-                  <div className="flex items-center justify-between p-2 rounded-lg bg-indigo-50/50 border border-indigo-100/60">
-                    <div className="flex items-center gap-2">
-                      <span className="w-2.5 h-2.5 rounded-xs bg-[#1e40af]" />
-                      <span className="font-semibold text-slate-700">Jembatan Merah (CAM-02)</span>
-                    </div>
-                    <span className="font-semibold text-slate-900">159 (45.7%)</span>
-                  </div>
+                  ))}
                 </div>
               </div>
 
@@ -694,15 +614,15 @@ export default function AnalyticsPage() {
               <div className="mt-5 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
                 <div className="flex items-center justify-between mb-1.5">
                   <span className="text-[11px] font-semibold text-slate-800">
-                    Hasil Pembacaan Plat
+                    Hasil Verifikasi Petugas
                   </span>
                   <span className="text-[10px] font-semibold text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded">
-                    Target: 60–70%
+                    Review: {locationData.manual_verification_stats.target_persen}
                   </span>
                 </div>
                 <div className="text-[10.5px] text-slate-500 space-y-0.5">
-                  <p>All-time Validasi: <span className="font-semibold text-slate-800">348 unit</span></p>
-                  <p>Koreksi Petugas: <span className="font-semibold text-slate-800">154 unit</span></p>
+                  <p>Total Validasi Valid: <span className="font-semibold text-slate-800">{locationData.manual_verification_stats.all_time_validasi} unit</span></p>
+                  <p>Total Ditinjau Petugas: <span className="font-semibold text-slate-800">{locationData.manual_verification_stats.koreksi_petugas} unit</span></p>
                 </div>
                 <p className="text-[9.5px] text-slate-400 mt-2 leading-tight">
                   Single-class vision intelligence melacak durasi kendaraan di ROI, verifikasi nomor polisi dilakukan petugas.
@@ -712,82 +632,99 @@ export default function AnalyticsPage() {
           </div>
 
           {/* =====================================================================
-              MIDDLE CHART: TREN PELANGGARAN PER MINGGU (OKTOBER 2026)
+              MIDDLE CHART: TREN PELANGGARAN PER MINGGU
               ===================================================================== */}
           <div className="bg-white rounded-2xl p-6 border border-slate-200/80 shadow-xs">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
               <div>
                 <div className="flex items-center gap-2">
                   <h2 className="text-base font-semibold text-slate-900">
-                    Tren Pelanggaran per Minggu (Oktober 2026)
+                    Tren Pelanggaran per Minggu ({periodSubtitle || "Bulan Berjalan"})
                   </h2>
                   <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-600 border border-blue-100">
                     4 Minggu
                   </span>
                 </div>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Akumulasi kasus per minggu bulan berjalan • Total 348 kasus
+                  Akumulasi kasus per minggu bulan berjalan &bull; Total {weeklyData.reduce((acc, w) => acc + w.total, 0)} kasus
                 </p>
               </div>
 
               {/* Legend */}
-              <div className="flex items-center gap-4 text-xs font-semibold text-slate-600">
+              <div className="flex items-center gap-4 text-xs font-semibold text-slate-600 flex-wrap">
                 <div className="flex items-center gap-1.5">
                   <span className="w-3 h-3 rounded-xs bg-[#3b82f6]" />
-                  <span>BTM (CAM-01)</span>
+                  <span>Empang (CCTV 01)</span>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <span className="w-3 h-3 rounded-xs bg-[#1e40af]" />
-                  <span>Jembatan Merah (CAM-02)</span>
+                  <span className="w-3 h-3 rounded-xs bg-[#1d4ed8]" />
+                  <span>Suryakencana (CCTV 02)</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="w-3 h-3 rounded-xs bg-[#0ea5e9]" />
+                  <span>Balaikota (CCTV 03)</span>
                 </div>
               </div>
             </div>
 
             {/* Weekly Grouped Bar Chart */}
             <div className="h-44 w-full flex items-end justify-around pt-6 pb-2 border-b border-slate-100">
-              {weeklyData.map((w) => (
-                <div key={w.week} className="flex flex-col items-center gap-2 group">
-                  <div className="flex items-end gap-1.5 h-32">
-                    {/* BTM Bar */}
-                    <div
-                      style={{ height: `${(w.btm / 70) * 100}%` }}
-                      className="w-8 sm:w-10 bg-[#3b82f6] hover:bg-blue-600 rounded-t-xs transition-all relative"
-                    >
-                      <span className="absolute -top-5 left-1/2 -translate-x-1/2 text-[10px] font-sans font-semibold font-semibold text-slate-600">
-                        {w.btm}
-                      </span>
+              {(() => {
+                const maxWeekBar = Math.max(5, ...weeklyData.flatMap((w) => [w.empang, w.surken, w.balaikota]));
+                return weeklyData.map((w) => (
+                  <div key={w.week} className="flex flex-col items-center gap-2 group">
+                    <div className="flex items-end gap-1.5 h-32">
+                      {/* Empang Bar */}
+                      <div
+                        style={{ height: `${w.empang === 0 ? 4 : Math.max((w.empang / maxWeekBar) * 100, 8)}%` }}
+                        className={`w-6 sm:w-8 rounded-t-xs transition-all duration-700 ease-out relative ${w.empang === 0 ? "bg-slate-200" : "bg-[#3b82f6] hover:bg-blue-600"}`}
+                      >
+                        <span className="absolute -top-5 left-1/2 -translate-x-1/2 text-[10px] font-sans font-semibold text-slate-600">
+                          {w.empang}
+                        </span>
+                      </div>
+
+                      {/* Surken Bar */}
+                      <div
+                        style={{ height: `${w.surken === 0 ? 4 : Math.max((w.surken / maxWeekBar) * 100, 8)}%` }}
+                        className={`w-6 sm:w-8 rounded-t-xs transition-all duration-700 ease-out relative ${w.surken === 0 ? "bg-slate-200" : "bg-[#1d4ed8] hover:bg-blue-800"}`}
+                      >
+                        <span className="absolute -top-5 left-1/2 -translate-x-1/2 text-[10px] font-sans font-semibold text-slate-600">
+                          {w.surken}
+                        </span>
+                      </div>
+
+                      {/* Balaikota Bar */}
+                      <div
+                        style={{ height: `${w.balaikota === 0 ? 4 : Math.max((w.balaikota / maxWeekBar) * 100, 8)}%` }}
+                        className={`w-6 sm:w-8 rounded-t-xs transition-all duration-700 ease-out relative ${w.balaikota === 0 ? "bg-slate-200" : "bg-[#0ea5e9] hover:bg-sky-600"}`}
+                      >
+                        <span className="absolute -top-5 left-1/2 -translate-x-1/2 text-[10px] font-sans font-semibold text-slate-600">
+                          {w.balaikota}
+                        </span>
+                      </div>
                     </div>
 
-                    {/* JMR Bar */}
-                    <div
-                      style={{ height: `${(w.jmr / 70) * 100}%` }}
-                      className="w-8 sm:w-10 bg-[#1e40af] hover:bg-blue-900 rounded-t-xs transition-all relative"
-                    >
-                      <span className="absolute -top-5 left-1/2 -translate-x-1/2 text-[10px] font-sans font-semibold font-semibold text-slate-600">
-                        {w.jmr}
-                      </span>
-                    </div>
+                    <span className="text-xs font-semibold text-slate-700 mt-1">
+                      {w.week}
+                    </span>
                   </div>
-
-                  <span className="text-xs font-semibold text-slate-700 mt-1">
-                    {w.week}
-                  </span>
-                </div>
-              ))}
+                ));
+              })()}
             </div>
 
             <div className="flex items-center justify-between pt-3">
               <p className="text-[11px] text-slate-500 font-medium">
-                Total 348 kasus terbagi: Mgg 1: 72 • Mgg 2: 88 • Mgg 3: 104 • Mgg 4 (berjalan): 84
+                Distribusi mingguan: {weeklyData.map((w) => `${w.week}: ${w.total}`).join(" • ")}
               </p>
-              <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
-                DATA CONTOH
+              <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                DATA REAL-TIME DB ({totalCases} Total)
               </span>
             </div>
           </div>
 
           {/* =====================================================================
-              BOTTOM TABLE: REKAP PELANGGARAN VALID (MATCHING MOCKUP)
+              BOTTOM TABLE: REKAP PELANGGARAN VALID
               ===================================================================== */}
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
             <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
@@ -797,15 +734,12 @@ export default function AnalyticsPage() {
                     Rekap Pelanggaran Valid
                   </h3>
                   <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-blue-50 text-blue-600 border border-blue-100">
-                    Seksi 7 Log Audit
+                    Log Audit Tervalidasi
                   </span>
                 </div>
-                <div className="flex items-center gap-2 mt-0.5">
-                  <p className="text-xs text-slate-400">
-                    Daftar kasus yang telah diverifikasi petugas pengawas lapangan
-                  </p>
-                  <span className="text-[9.5px] font-semibold text-amber-600">• DATA CONTOH</span>
-                </div>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Daftar kasus yang telah diverifikasi valid oleh petugas pengawas lapangan
+                </p>
               </div>
             </div>
 
@@ -829,7 +763,7 @@ export default function AnalyticsPage() {
                     .slice((currentPage - 1) * pageSize, currentPage * pageSize)
                     .map((row, idx) => (
                     <tr
-                      key={row.track_id}
+                      key={`${row.track_id}-${row.no}`}
                       onClick={() => setSelectedIncident(row)}
                       className="hover:bg-slate-50/80 transition-colors cursor-pointer group"
                     >
@@ -911,94 +845,15 @@ export default function AnalyticsPage() {
               </table>
             </div>
 
-            {/* Paginasi Tabel Terintegrasi (Revisi Item 7) */}
-            <div className="py-4 px-6 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
-              <div className="flex items-center gap-4">
-                <p>
-                  Menampilkan{" "}
-                  <span className="font-semibold text-slate-800">
-                    {filteredRows.length === 0
-                      ? 0
-                      : (currentPage - 1) * pageSize + 1}{" "}
-                    –{" "}
-                    {Math.min(currentPage * pageSize, filteredRows.length)}
-                  </span>{" "}
-                  dari{" "}
-                  <span className="font-semibold text-slate-800">
-                    {filteredRows.length}
-                  </span>{" "}
-                  rekaman terverifikasi
-                </p>
-
-                <div className="flex items-center gap-2 text-xs text-slate-500">
-                  <span>Tampilkan:</span>
-                  <GlideSelect
-                    value={String(pageSize)}
-                    onChange={(val) => {
-                      setPageSize(Number(val));
-                      setCurrentPage(1);
-                    }}
-                    options={[
-                      { value: "5", label: "5" },
-                      { value: "10", label: "10" },
-                      { value: "25", label: "25" },
-                      { value: "50", label: "50" },
-                    ]}
-                    size="sm"
-                  />
-                  <span>per halaman</span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={currentPage <= 1}
-                  onClick={() => setCurrentPage((p) => Math.max(p - 1, 1))}
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                >
-                  Sebelumnya
-                </button>
-
-                {Array.from({
-                  length: Math.ceil(filteredRows.length / pageSize) || 1,
-                })
-                  .slice(0, 5)
-                  .map((_, idx) => {
-                    const pageNum = idx + 1;
-                    return (
-                      <button
-                        key={pageNum}
-                        type="button"
-                        onClick={() => setCurrentPage(pageNum)}
-                        className={`w-7 h-7 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                          currentPage === pageNum
-                            ? "bg-blue-600 text-white shadow-xs"
-                            : "text-slate-600 hover:bg-slate-100 border border-slate-200"
-                        }`}
-                      >
-                        {pageNum}
-                      </button>
-                    );
-                  })}
-
-                <button
-                  type="button"
-                  disabled={
-                    currentPage >=
-                    (Math.ceil(filteredRows.length / pageSize) || 1)
-                  }
-                  onClick={() =>
-                    setCurrentPage((p) =>
-                      Math.min(Math.ceil(filteredRows.length / pageSize) || 1, p + 1)
-                    )
-                  }
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                >
-                  Selanjutnya
-                </button>
-              </div>
-            </div>
+            {/* Paginasi Tabel Terintegrasi */}
+            <TablePagination
+              totalItems={filteredRows.length}
+              currentPage={currentPage}
+              pageSize={pageSize}
+              onPageChange={(page) => setCurrentPage(page)}
+              onPageSizeChange={(size) => setPageSize(size)}
+              itemLabel="rekaman terverifikasi"
+            />
           </div>
         </div>
 
@@ -1054,10 +909,10 @@ export default function AnalyticsPage() {
             <table className="w-full border-collapse border border-slate-400 text-[11px] font-sans">
               <tbody>
                 <tr className="bg-slate-100">
-                  <td className="border border-slate-400 p-2 font-semibold">Total Pelanggaran Tervalidasi</td>
+                  <td className="border border-slate-400 p-2 font-semibold">Total Kasus ({kpiData.bulanIniLabel})</td>
                   <td className="border border-slate-400 p-2 font-semibold text-center">{kpiData.bulanIni} Kasus</td>
-                  <td className="border border-slate-400 p-2 font-semibold">Tingkat Akurasi AI (mAP@50)</td>
-                  <td className="border border-slate-400 p-2 font-semibold text-center">{aiPerformance.mAP50}</td>
+                  <td className="border border-slate-400 p-2 font-semibold">Insiden Tervalidasi Valid</td>
+                  <td className="border border-slate-400 p-2 font-semibold text-center">{locationData.total_valid} Kasus</td>
                 </tr>
                 <tr>
                   <td className="border border-slate-400 p-2 font-semibold">Titik Paling Sering Terjadi</td>
@@ -1142,42 +997,83 @@ export default function AnalyticsPage() {
       </main>
 
       {/* =========================================================================
-          MODAL DETAIL INSIDEN REKAP
+          MODAL DETAIL INSIDEN REKAP (LENGKAP DENGAN FOTO BUKTI CCTV)
           ========================================================================= */}
       {selectedIncident && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-xl w-full border border-slate-200 shadow-xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+          onClick={() => setSelectedIncident(null)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-2xl w-full border border-slate-200 shadow-2xl overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/60">
               <div>
                 <div className="flex items-center gap-2">
-                  <h3 className="font-semibold text-slate-900 text-base font-sans font-semibold">
+                  <h3 className="font-semibold text-slate-900 text-base">
                     Detail Pelanggaran {selectedIncident.track_id}
                   </h3>
                   <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-red-50 text-red-600 border border-red-200">
                     {selectedIncident.status}
                   </span>
                 </div>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  {selectedIncident.camera_name} • {selectedIncident.waktu_wib}
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {selectedIncident.camera_name} &bull; {selectedIncident.waktu_wib}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedIncident(null)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+                className="text-slate-400 hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-6 space-y-4">
-              <div className="grid grid-cols-2 gap-4 text-xs">
+            <div className="p-6 space-y-4 max-h-[82vh] overflow-y-auto">
+              {/* Foto Bukti Auto-Capture CCTV */}
+              <div className="bg-slate-50 rounded-2xl border border-slate-200/80 p-3">
+                <div className="flex items-center justify-between mb-2 text-xs">
+                  <span className="font-semibold text-slate-800 flex items-center gap-1.5">
+                    <Video className="w-3.5 h-3.5 text-blue-600" />
+                    Foto Bukti Auto-Capture CCTV
+                  </span>
+                  <a
+                    href={selectedIncident.evidence_image_url || "/placeholder-angkot.jpg"}
+                    download={`bukti_${selectedIncident.track_id}.jpg`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 hover:text-blue-700"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Unduh Bukti</span>
+                  </a>
+                </div>
+                <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-slate-950 border border-slate-200">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={selectedIncident.evidence_image_url || "/placeholder-angkot.jpg"}
+                    alt={`Bukti pelanggaran ${selectedIncident.track_id}`}
+                    className="w-full h-full object-cover"
+                    onError={(e) => {
+                      (e.target as HTMLImageElement).src = "/placeholder-angkot.jpg";
+                    }}
+                  />
+                  <div className="absolute top-2.5 left-2.5 bg-slate-950/80 backdrop-blur-xs text-white text-[10px] font-semibold px-2 py-0.5 rounded-md border border-slate-700/80 flex items-center gap-1.5">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                    Bukti Terverifikasi ({selectedIncident.camera_code.toUpperCase()})
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                 <div className="p-3 bg-slate-50 rounded-xl border border-slate-100">
                   <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">
                     NOMOR PLAT POLISI
                   </span>
-                  <span className="text-base font-sans font-semibold font-semibold text-slate-900 mt-1 block">
-                    {selectedIncident.plate_number}
+                  <span className="text-base font-sans font-semibold text-slate-900 mt-1 block">
+                    {selectedIncident.plate_number || "Belum Diinput"}
                   </span>
                   <span className="text-[10.5px] text-slate-500 mt-0.5 block">
                     {selectedIncident.plate_color}
@@ -1188,22 +1084,22 @@ export default function AnalyticsPage() {
                   <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">
                     DURASI HENTI DI ROI
                   </span>
-                  <span className="text-base font-sans font-semibold font-semibold text-red-600 mt-1 block">
+                  <span className="text-base font-sans font-semibold text-red-600 mt-1 block">
                     {selectedIncident.duration_display}
                   </span>
                   <span className="text-[10.5px] text-slate-500 mt-0.5 block">
-                    Batas Maksimal: 60 Detik
+                    Lokasi: {selectedIncident.camera_name}
                   </span>
                 </div>
               </div>
 
-              <div className="p-3 bg-slate-50 rounded-xl border border-slate-100 text-xs space-y-2">
+              <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-100 text-xs space-y-2.5">
                 <div>
                   <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider block">
-                    ALASAN PELANGGARAN
+                    ALASAN KEJADIAN / PELANGGARAN
                   </span>
                   <p className="font-semibold text-slate-800 mt-0.5">
-                    {selectedIncident.reason}
+                    {selectedIncident.reason || "-"}
                   </p>
                 </div>
 
@@ -1212,7 +1108,7 @@ export default function AnalyticsPage() {
                     CATATAN PETUGAS LAPANGAN
                   </span>
                   <p className="text-slate-600 mt-0.5">
-                    {selectedIncident.notes}
+                    {selectedIncident.notes || "-"}
                   </p>
                 </div>
 
@@ -1226,7 +1122,7 @@ export default function AnalyticsPage() {
                 <button
                   type="button"
                   onClick={() => router.push("/events")}
-                  className="text-xs font-semibold text-blue-600 hover:text-blue-700 flex items-center gap-1.5"
+                  className="text-xs font-semibold text-blue-600 hover:text-blue-700 flex items-center gap-1.5 cursor-pointer"
                 >
                   <span>Buka di Menu Verifikasi</span>
                   <ChevronRight className="w-4 h-4" />
@@ -1235,7 +1131,7 @@ export default function AnalyticsPage() {
                 <button
                   type="button"
                   onClick={() => setSelectedIncident(null)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors cursor-pointer"
                 >
                   Tutup
                 </button>

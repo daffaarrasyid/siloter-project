@@ -50,8 +50,9 @@ def get_violation_events(
             query = query.range(offset, offset + limit - 1)
             res = query.execute()
 
-            if res.data:
+            if res.data is not None:
                 results = []
+                seen_ids = set()
                 for row in res.data:
                     cam_info = row.get("camera_configs") or {}
                     row_code = cam_info.get("camera_code")
@@ -67,11 +68,17 @@ def get_violation_events(
                         bucket = "violation-evidence"
                         evidence_url = supabase.storage.from_(bucket).get_public_url(row["evidence_path"])
 
+                    local_rec = capture_logger._events_by_id.get(str(row["id"]), {})
+                    seen_ids.add(str(row["id"]))
+
                     item = ViolationEventResponse(
                         id=UUID(row["id"]),
                         camera_id=UUID(row["camera_id"]),
                         camera_code=row_code,
                         camera_name=row_name,
+                        plate_number=row.get("plate_number") or local_rec.get("plate_number"),
+                        reason=row.get("reason") or local_rec.get("reason"),
+                        notes=row.get("notes") or local_rec.get("notes"),
                         vehicle_track_id=row["vehicle_track_id"],
                         detected_at=row["detected_at"],
                         duration_seconds=row["duration_seconds"],
@@ -86,7 +93,41 @@ def get_violation_events(
                         created_at=row.get("created_at"),
                     )
                     results.append(item)
-                return results
+
+                # Merge unsynced in-memory events (e.g., still uploading in background worker)
+                for ev in capture_logger.get_recent_events(limit=50):
+                    if str(ev["id"]) in seen_ids:
+                        continue
+                    if camera_code and ev.get("camera_code") != camera_code.strip().lower():
+                        continue
+                    if validation_status and ev.get("validation_status") != validation_status.value:
+                        continue
+                    if session_type and ev.get("session_type") != session_type:
+                        continue
+                    results.insert(
+                        0,
+                        ViolationEventResponse(
+                            id=UUID(ev["id"]),
+                            camera_id=UUID(ev["camera_id"]),
+                            camera_code=ev.get("camera_code"),
+                            camera_name=ev.get("camera_name"),
+                            plate_number=ev.get("plate_number"),
+                            reason=ev.get("reason"),
+                            notes=ev.get("notes"),
+                            vehicle_track_id=ev["vehicle_track_id"],
+                            detected_at=ev["detected_at"],
+                            duration_seconds=ev["duration_seconds"],
+                            model_used=ev["model_used"],
+                            inference_ms=ev.get("inference_ms"),
+                            evidence_path=ev.get("evidence_path"),
+                            evidence_image_url=ev.get("evidence_url"),
+                            session_type=ev.get("session_type"),
+                            validation_status=ValidationStatus(ev["validation_status"]),
+                            validated_by=UUID(ev["validated_by"]) if ev.get("validated_by") else None,
+                            validated_at=ev.get("validated_at"),
+                        ),
+                    )
+                return results[:limit]
         except Exception as e:
             logger.warning(f"Could not query events from Supabase ({e}). Using local cache.")
 
@@ -123,6 +164,143 @@ def get_violation_events(
     return filtered[offset : offset + limit]
 
 
+@router.get("/paginated")
+def get_violation_events_paginated(
+    camera_code: Optional[str] = None,
+    validation_status: Optional[ValidationStatus] = None,
+    session_type: Optional[str] = None,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+    limit: int = 10,
+    offset: int = 0,
+):
+    """
+    Server-side paginated endpoint returning total count and current page slice
+    without capping total database records.
+    """
+    supabase = get_supabase_client()
+    if supabase:
+        try:
+            # Resolve camera_id if camera_code filter is provided so count="exact" is accurate
+            cam_uuid_filter = None
+            if camera_code:
+                cam_res = (
+                    supabase.table("camera_configs")
+                    .select("id")
+                    .eq("camera_code", camera_code.strip().lower())
+                    .limit(1)
+                    .execute()
+                )
+                if cam_res.data and len(cam_res.data) > 0:
+                    cam_uuid_filter = cam_res.data[0]["id"]
+
+            query = supabase.table("violation_events").select(
+                "*, camera_configs(camera_code, camera_name)",
+                count="exact",
+            ).order("detected_at", desc=True)
+
+            if cam_uuid_filter:
+                query = query.eq("camera_id", cam_uuid_filter)
+            if validation_status:
+                query = query.eq("validation_status", validation_status.value)
+            if session_type:
+                query = query.eq("session_type", session_type)
+            if start_date:
+                query = query.gte("detected_at", start_date)
+            if end_date:
+                query = query.lte("detected_at", end_date)
+
+            query = query.range(offset, offset + limit - 1)
+            res = query.execute()
+
+            if res.data is not None:
+                results = []
+                for row in res.data:
+                    cam_info = row.get("camera_configs") or {}
+                    row_code = cam_info.get("camera_code")
+                    row_name = cam_info.get("camera_name")
+
+                    evidence_url = row.get("evidence_path")
+                    if evidence_url and not evidence_url.startswith("http") and not evidence_url.startswith("/"):
+                        evidence_url = supabase.storage.from_("violation-evidence").get_public_url(row["evidence_path"])
+
+                    local_rec = capture_logger._events_by_id.get(str(row["id"]), {})
+                    results.append(
+                        ViolationEventResponse(
+                            id=UUID(row["id"]),
+                            camera_id=UUID(row["camera_id"]),
+                            camera_code=row_code,
+                            camera_name=row_name,
+                            plate_number=row.get("plate_number") or local_rec.get("plate_number"),
+                            reason=row.get("reason") or local_rec.get("reason"),
+                            notes=row.get("notes") or local_rec.get("notes"),
+                            vehicle_track_id=row["vehicle_track_id"],
+                            detected_at=row["detected_at"],
+                            duration_seconds=row["duration_seconds"],
+                            model_used=row["model_used"],
+                            inference_ms=row.get("inference_ms"),
+                            evidence_path=row.get("evidence_path"),
+                            evidence_image_url=evidence_url,
+                            session_type=row.get("session_type"),
+                            validation_status=ValidationStatus(row["validation_status"]),
+                            validated_by=UUID(row["validated_by"]) if row.get("validated_by") else None,
+                            validated_at=row.get("validated_at"),
+                            created_at=row.get("created_at"),
+                        )
+                    )
+
+                total_count = res.count if res.count is not None else len(results)
+                return {
+                    "items": results,
+                    "total": int(total_count),
+                    "limit": limit,
+                    "offset": offset,
+                }
+        except Exception as e:
+            logger.warning(f"Could not query paginated events from Supabase ({e}). Using local cache.")
+
+    # Local fallback
+    local_events = capture_logger.get_recent_events(limit=1000)
+    filtered = []
+    for ev in local_events:
+        if camera_code and ev.get("camera_code") != camera_code.strip().lower():
+            continue
+        if validation_status and ev.get("validation_status") != validation_status.value:
+            continue
+        if session_type and ev.get("session_type") != session_type:
+            continue
+
+        filtered.append(
+            ViolationEventResponse(
+                id=UUID(ev["id"]),
+                camera_id=UUID(ev["camera_id"]),
+                camera_code=ev.get("camera_code"),
+                camera_name=ev.get("camera_name"),
+                plate_number=ev.get("plate_number"),
+                reason=ev.get("reason"),
+                notes=ev.get("notes"),
+                vehicle_track_id=ev["vehicle_track_id"],
+                detected_at=ev["detected_at"],
+                duration_seconds=ev["duration_seconds"],
+                model_used=ev["model_used"],
+                inference_ms=ev.get("inference_ms"),
+                evidence_path=ev.get("evidence_path"),
+                evidence_image_url=ev.get("evidence_url"),
+                session_type=ev.get("session_type"),
+                validation_status=ValidationStatus(ev["validation_status"]),
+                validated_by=UUID(ev["validated_by"]) if ev.get("validated_by") else None,
+                validated_at=ev.get("validated_at"),
+            )
+        )
+
+    return {
+        "items": filtered[offset : offset + limit],
+        "total": len(filtered),
+        "limit": limit,
+        "offset": offset,
+    }
+
+
 @router.get("/{event_id}", response_model=ViolationEventResponse)
 def get_event_detail(event_id: str):
     """Retrieves full details of a single violation incident for validation view (/events/[id])."""
@@ -147,14 +325,15 @@ def get_event_detail(event_id: str):
                 if evidence_url and not evidence_url.startswith("http") and not evidence_url.startswith("/"):
                     evidence_url = supabase.storage.from_("violation-evidence").get_public_url(row["evidence_path"])
 
+                local_rec = capture_logger._events_by_id.get(str(row["id"]), {})
                 return ViolationEventResponse(
                     id=UUID(row["id"]),
                     camera_id=UUID(row["camera_id"]),
                     camera_code=cam_info.get("camera_code"),
                     camera_name=cam_info.get("camera_name"),
-                    plate_number=payload.plate_number or row.get("plate_number"),
-                    reason=payload.reason or row.get("reason"),
-                    notes=payload.notes or row.get("notes"),
+                    plate_number=row.get("plate_number") or local_rec.get("plate_number"),
+                    reason=row.get("reason") or local_rec.get("reason"),
+                    notes=row.get("notes") or local_rec.get("notes"),
                     vehicle_track_id=row["vehicle_track_id"],
                     detected_at=row["detected_at"],
                     duration_seconds=row["duration_seconds"],
@@ -209,25 +388,68 @@ def validate_violation_event(event_id: str, payload: ViolationEventValidateReque
     now_iso = datetime.now(timezone.utc).isoformat()
     validated_by_str = str(payload.validated_by) if payload.validated_by else None
 
+    # Sync in-memory record immediately (preserves plate_number, reason, notes during session)
+    if str(ev_uuid) in capture_logger._events_by_id:
+        rec = capture_logger._events_by_id[str(ev_uuid)]
+        rec["validation_status"] = payload.validation_status.value
+        rec["validated_at"] = now_iso
+        if validated_by_str:
+            rec["validated_by"] = validated_by_str
+        if payload.plate_number is not None:
+            rec["plate_number"] = payload.plate_number
+        if payload.reason is not None:
+            rec["reason"] = payload.reason
+        if payload.notes is not None:
+            rec["notes"] = payload.notes
+
+    for ev in capture_logger._local_event_logs:
+        if ev["id"] == str(ev_uuid):
+            ev["validation_status"] = payload.validation_status.value
+            ev["validated_at"] = now_iso
+            if validated_by_str:
+                ev["validated_by"] = validated_by_str
+            if payload.plate_number is not None:
+                ev["plate_number"] = payload.plate_number
+            if payload.reason is not None:
+                ev["reason"] = payload.reason
+            if payload.notes is not None:
+                ev["notes"] = payload.notes
+
     supabase = get_supabase_client()
     if supabase:
         try:
-            update_data = {
+            core_update = {
                 "validation_status": payload.validation_status.value,
                 "validated_at": now_iso,
             }
             if validated_by_str:
-                update_data["validated_by"] = validated_by_str
-            if payload.notes:
-                update_data["notes"] = payload.notes
+                core_update["validated_by"] = validated_by_str
 
-            res = (
-                supabase.table("violation_events")
-                .update(update_data)
-                .eq("id", str(ev_uuid))
-                .select("*, camera_configs(camera_code, camera_name)")
-                .execute()
-            )
+            extended_update = dict(core_update)
+            if payload.notes:
+                extended_update["notes"] = payload.notes
+            if payload.plate_number:
+                extended_update["plate_number"] = payload.plate_number
+            if payload.reason:
+                extended_update["reason"] = payload.reason
+
+            try:
+                res = (
+                    supabase.table("violation_events")
+                    .update(extended_update)
+                    .eq("id", str(ev_uuid))
+                    .select("*, camera_configs(camera_code, camera_name)")
+                    .execute()
+                )
+            except Exception:
+                # Fallback if optional columns (notes, plate_number, reason) are not present in table DDL
+                res = (
+                    supabase.table("violation_events")
+                    .update(core_update)
+                    .eq("id", str(ev_uuid))
+                    .select("*, camera_configs(camera_code, camera_name)")
+                    .execute()
+                )
             if res.data and len(res.data) > 0:
                 row = res.data[0]
                 cam_info = row.get("camera_configs") or {}
@@ -235,14 +457,15 @@ def validate_violation_event(event_id: str, payload: ViolationEventValidateReque
                 if evidence_url and not evidence_url.startswith("http") and not evidence_url.startswith("/"):
                     evidence_url = supabase.storage.from_("violation-evidence").get_public_url(row["evidence_path"])
 
+                local_rec = capture_logger._events_by_id.get(str(row["id"]), {})
                 return ViolationEventResponse(
                     id=UUID(row["id"]),
                     camera_id=UUID(row["camera_id"]),
                     camera_code=cam_info.get("camera_code"),
                     camera_name=cam_info.get("camera_name"),
-                    plate_number=payload.plate_number or row.get("plate_number"),
-                    reason=payload.reason or row.get("reason"),
-                    notes=payload.notes or row.get("notes"),
+                    plate_number=row.get("plate_number") or local_rec.get("plate_number"),
+                    reason=row.get("reason") or local_rec.get("reason"),
+                    notes=row.get("notes") or local_rec.get("notes"),
                     vehicle_track_id=row["vehicle_track_id"],
                     detected_at=row["detected_at"],
                     duration_seconds=row["duration_seconds"],
@@ -369,27 +592,20 @@ def get_verification_kpi_stats(
     local_pending = len([e for e in filtered_local if e.get("validation_status") == "Pending"])
     durations = [e.get("duration_seconds", 60) for e in filtered_local if e.get("duration_seconds")]
 
-    # Baseline defaults when Supabase is offline
-    if period_clean == "today":
-        valid_count = 11 + local_valid
-        pending_count = 14 + local_pending
-        total_detected = 184 + active_angkot_tracks + len(filtered_local)
-        avg_duration = sum(durations) / len(durations) if durations else 61.0
-    elif period_clean == "week":
-        valid_count = 42 + local_valid
-        pending_count = 68 + local_pending
-        total_detected = 860 + len(filtered_local)
-        avg_duration = sum(durations) / len(durations) if durations else 68.0
-    elif period_clean == "month":
-        valid_count = 148 + local_valid
-        pending_count = 119 + local_pending
-        total_detected = 2450 + len(filtered_local)
-        avg_duration = sum(durations) / len(durations) if durations else 74.0
-    else:
-        valid_count = 148 + local_valid
-        pending_count = 119 + local_pending
-        total_detected = 2450 + len(filtered_local)
-        avg_duration = sum(durations) / len(durations) if durations else 74.0
+    # Real counts when Supabase is offline (no hardcoded fake baselines)
+    valid_count = local_valid
+    pending_count = local_pending
+    total_detected = active_angkot_tracks + len(filtered_local)
+    avg_duration = sum(durations) / len(durations) if durations else 0.0
+
+    # Compute average AI confidence from currently tracked vehicles if available
+    from app.services.loitering_engine import loitering_engine
+    conf_values = []
+    for cam_states in loitering_engine.vehicle_timers.values():
+        for st in cam_states.values():
+            if getattr(st, "confidence", 0.0) > 0:
+                conf_values.append(float(st.confidence) * 100.0)
+    avg_ai_confidence = round(sum(conf_values) / len(conf_values), 1) if conf_values else 0.0
 
     # 3. Query Supabase PostgreSQL if online
     supabase = get_supabase_client()
@@ -424,15 +640,28 @@ def get_verification_kpi_stats(
                 if all_durs:
                     avg_duration = sum(all_durs) / len(all_durs)
 
-            # Volume scaling for passing traffic
-            if period_clean == "today":
-                total_detected = max(period_total_violations, 184 + active_angkot_tracks)
-            elif period_clean == "week":
-                total_detected = max(period_total_violations * 4, 850 + active_angkot_tracks)
-            elif period_clean == "month":
-                total_detected = max(period_total_violations * 8, 2400 + active_angkot_tracks)
-            else:
-                total_detected = max(period_total_violations, 184 + active_angkot_tracks)
+            # Real count without hardcoded baseline
+            total_detected = period_total_violations + active_angkot_tracks
+
+            # Real trend comparison vs yesterday for 'today' period
+            if period_clean == "today" and start_utc_dt is not None:
+                yesterday_start_iso = (start_utc_dt - timedelta(days=1)).isoformat()
+                q_yesterday = (
+                    supabase.table("violation_events")
+                    .select("id", count="exact")
+                    .gte("detected_at", yesterday_start_iso)
+                    .lt("detected_at", start_iso)
+                )
+                res_yesterday = q_yesterday.execute()
+                yesterday_count = res_yesterday.count if res_yesterday.count is not None else len(res_yesterday.data or [])
+                if yesterday_count > 0:
+                    diff_pct = round(((period_total_violations - yesterday_count) / yesterday_count) * 100)
+                    sign = "+" if diff_pct > 0 else ""
+                    trend_label = f"{sign}{diff_pct}% vs kemarin"
+                elif period_total_violations > 0:
+                    trend_label = f"+{period_total_violations} kasus baru hari ini"
+                else:
+                    trend_label = "0% vs kemarin"
 
         except Exception as e:
             logger.warning(f"Error reading stats from Supabase: {e}")
@@ -449,8 +678,8 @@ def get_verification_kpi_stats(
         "pending_today": int(pending_count),
         "valid_today": int(valid_count),
         "invalid_today": 0,
-        "ai_confidence_percent": 94.8,
-        "confidence_level": "Tinggi",
+        "ai_confidence_percent": avg_ai_confidence,
+        "confidence_level": "Tinggi" if avg_ai_confidence >= 80 else ("Sedang" if avg_ai_confidence > 0 else "Menunggu Deteksi"),
     }
 
 

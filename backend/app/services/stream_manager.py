@@ -85,6 +85,7 @@ class CameraStreamWorker:
         # Annotated Video Buffer (AI Output & Sticky Overlay)
         self._latest_annotated_frame: Optional[np.ndarray] = None
         self._annotated_frame_ts: float = 0.0                    # Monotonic timestamp
+        self._latest_annotated_ts: float = 0.0                   # Monotonic timestamp of latest AI cycle
         self._annotated_frame_dt: Optional[datetime] = None
         self._annotated_frame_id: int = 0
         self._last_processed_raw_id: int = -1
@@ -158,14 +159,30 @@ class CameraStreamWorker:
         """
         now_mono = time.monotonic()
         with self._frame_lock:
-            # 1. Sticky Overlay: Render last known vehicle detections on the newest raw frame
+            # 1. Filtered Sticky Overlay: Render last known detections on the newest raw frame
             if self._latest_raw_frame is not None and self._last_known_detections:
                 raw_copy = self._latest_raw_frame.copy()
                 roi_contour = self.denormalize_polygon(self.roi_polygon) if (self.is_configured and len(self.roi_polygon) >= 3) else np.empty((0, 1, 2), dtype=np.int32)
                 timers = loitering_engine.vehicle_timers.get(self.camera_code, {})
+
+                ai_age_sec = (now_mono - self._latest_annotated_ts) if self._latest_annotated_ts > 0 else 999.0
+                if ai_age_sec <= 1.0:
+                    visible_detections = self._last_known_detections
+                else:
+                    # Deteksi AI sudah > 2 detik: hanya tampilkan kendaraan yang diam/ngetem di dalam ROI
+                    # agar kendaraan yang melaju tidak meninggalkan kotak deteksi tertinggal.
+                    visible_detections = [
+                        det for det in self._last_known_detections
+                        if (
+                            det.get("track_id") in timers
+                            and timers[det["track_id"]].inside_roi
+                            and timers[det["track_id"]].is_stationary
+                        )
+                    ]
+
                 loitering_engine._render_annotations(
                     frame=raw_copy,
-                    detections=self._last_known_detections,
+                    detections=visible_detections,
                     timers=timers,
                     roi_contour=roi_contour,
                     threshold_seconds=self.threshold_seconds,

@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { Sidebar } from "@/components/layout/sidebar";
-import { Navbar } from "@/components/layout/navbar";
+import { UserProfileMenu } from "@/components/layout/user-profile-menu";
 import {
   Layers,
   Save,
@@ -466,34 +466,34 @@ export default function ZonesPage() {
 
       {/* KONTEN UTAMA */}
       <div className="flex-1 flex flex-col h-screen overflow-y-auto">
-        <Navbar />
-
         <main className="p-8 space-y-6 max-w-7xl w-full mx-auto">
-          {/* HEADER HALAMAN */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          {/* BARIS HEADER: JUDUL + SUBJUDUL DI KIRI, PROFILE DI KANAN */}
+          <div className="flex items-start justify-between gap-4">
             <div>
-              <div className="flex items-center gap-2.5">
-                <h1 className="text-2xl md:text-3xl font-semibold text-slate-900 tracking-tight">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h1 className="text-2xl font-semibold text-slate-900 tracking-tight leading-tight">
                   Zona &amp; Durasi Pemantauan
                 </h1>
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
                   Dishub Kota Bogor
                 </span>
               </div>
-              <p className="text-xs text-slate-500 mt-1">
+              <p className="text-xs text-slate-500 mt-1 max-w-2xl">
                 Atur poligon Region of Interest (ROI) secara interaktif langsung pada live stream CCTV serta batas toleransi ngetem.
               </p>
             </div>
+            <UserProfileMenu />
+          </div>
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => router.push("/dashboard")}
-                className="px-4 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
-              >
-                Lihat di Dashboard
-              </button>
-            </div>
+          {/* TOMBOL NAVIGASI KE DASHBOARD */}
+          <div className="flex items-center justify-end">
+            <button
+              type="button"
+              onClick={() => router.push("/dashboard")}
+              className="px-4 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
+            >
+              Lihat di Dashboard
+            </button>
           </div>
 
           {/* 3 STATS CARDS (MATCHING COMMAND CENTER HARMONY) */}

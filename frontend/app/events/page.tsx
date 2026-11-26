@@ -1,56 +1,37 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import Image from "next/image";
-import { useRouter } from "next/navigation";
+import React, { useState, useEffect, useCallback } from "react";
 import { Sidebar } from "@/components/layout/sidebar";
-import { Navbar } from "@/components/layout/navbar";
+import { UserProfileMenu } from "@/components/layout/user-profile-menu";
 import {
-  Video,
-  AlertTriangle,
-  Layers,
-  BarChart3,
-  Users,
-  Settings,
-  LogOut,
-  CheckCircle2,
-  XCircle,
+  FileText,
   Clock,
-  Car,
-  AlertOctagon,
-  Timer,
-  Search,
+  ShieldCheck,
   Check,
   X,
   Edit3,
-  ZoomIn,
-  Download,
-  RotateCcw,
+  Video,
+  Car,
+  AlertTriangle,
   Lock,
-  ChevronDown,
-  Info,
-  ShieldCheck,
-  FileText,
-  MapPin,
-  ExternalLink,
-  ChevronLeft,
-  ChevronRight,
-  Sparkles,
-  Volume2,
-  VolumeX,
+  RotateCcw,
+  Download,
+  ZoomIn,
+  Eye,
 } from "lucide-react";
 import { toast } from "sonner";
 import { playAlertChime } from "@/lib/audio";
 import { GlideSelect } from "@/components/ui/glide-select";
 import { RubberSegment } from "@/components/ui/rubber-segment";
+import { TablePagination } from "@/components/ui/table-pagination";
 
 interface VerificationItem {
   id: string;
   trackId: string;
   cameraCode: string;
   cameraName: string;
-  cameraLabel: string;
   detectedAt: string;
+  dateWib: string;
   timeWib: string;
   durationSeconds: number;
   thresholdSeconds: number;
@@ -66,198 +47,186 @@ interface VerificationItem {
 }
 
 export default function VerificationPage() {
-  const router = useRouter();
-
   // 3 Metrik KPI Atas
   const [kpiStats, setKpiStats] = useState({
-    totalToday: 142,
-    pendingToday: 12,
-    aiConfidencePercent: 94.8,
+    totalToday: 0,
+    pendingToday: 0,
+    aiConfidencePercent: 0,
   });
 
-  // Paginasi Antrean (Revisi Item 7)
-  const [queuePage, setQueuePage] = useState<number>(1);
-  const queuePageSize = 5;
+  // Nama verifikator dari sesi user login
+  const [currentVerifier, setCurrentVerifier] = useState<string>("Operator TMC Dishub");
 
-  // Antrean Verifikasi (Data Sesuai Mockup & Patuh AI Single-Class)
-  const [items, setItems] = useState<VerificationItem[]>([
-    {
-      id: "ev-088",
-      trackId: "TRK-0142",
-      cameraCode: "empang",
-      cameraName: "Jl. Djuanda - Empang",
-      cameraLabel: "Jl. Djuanda - Empang",
-      detectedAt: "13 Nov 2026, 10:42:15 WIB",
-      timeWib: "10:42:15 WIB",
-      durationSeconds: 84.2,
-      thresholdSeconds: 60,
-      plateNumber: "F 1934 AK",
-      isPlateManual: true,
-      status: "Pending",
-      reason: "Ngetem Menghambat Lalu Lintas",
-      notes: "Pengemudi sengaja menunggu penumpang di bahu jalan > 80 detik.",
-      verifier: "Budi Santoso (Petugas 04)",
-      evidenceUrl: "/placeholder-angkot.jpg",
-      cropUrl: "/placeholder-crop.jpg",
-      aiConfidence: 92.4,
-    },
-    {
-      id: "ev-087",
-      trackId: "TRK-0139",
-      cameraCode: "surken",
-      cameraName: "Jl. Djuanda - Suryakencana",
-      cameraLabel: "Jl. Djuanda - Suryakencana",
-      detectedAt: "13 Nov 2026, 10:39:04 WIB",
-      timeWib: "10:39:04 WIB",
-      durationSeconds: 112.0,
-      thresholdSeconds: 60,
-      plateNumber: "F 1802 BC",
-      isPlateManual: true,
-      status: "Pending",
-      reason: "Ngetem Menghambat Lalu Lintas",
-      notes: "Berhenti di tikungan zebra cross.",
-      verifier: "Budi Santoso (Petugas 04)",
-      evidenceUrl: "/placeholder-angkot.jpg",
-      cropUrl: "/placeholder-crop.jpg",
-      aiConfidence: 96.1,
-    },
-    {
-      id: "ev-086",
-      trackId: "TRK-0135",
-      cameraCode: "empang",
-      cameraName: "Jl. Djuanda - Empang",
-      cameraLabel: "Jl. Djuanda - Empang",
-      detectedAt: "13 Nov 2026, 10:35:50 WIB",
-      timeWib: "10:35:50 WIB",
-      durationSeconds: 71.0,
-      thresholdSeconds: 60,
-      plateNumber: "F 1878 BB",
-      isPlateManual: false,
-      status: "Pending",
-      reason: "Menurunkan / Menaikkan Penumpang di Luar Halte",
-      notes: "Menunggu di mulut persimpangan.",
-      verifier: "Budi Santoso (Petugas 04)",
-      evidenceUrl: "/placeholder-angkot.jpg",
-      cropUrl: "/placeholder-crop.jpg",
-      aiConfidence: 68.2,
-    },
-    {
-      id: "ev-085",
-      trackId: "TRK-0130",
-      cameraCode: "empang",
-      cameraName: "Jl. Djuanda - Empang",
-      cameraLabel: "Jl. Djuanda - Empang",
-      detectedAt: "13 Nov 2026, 10:32:00 WIB",
-      timeWib: "10:32 WIB",
-      durationSeconds: 95.0,
-      thresholdSeconds: 60,
-      plateNumber: "F 1940 AP",
-      isPlateManual: true,
-      status: "Valid",
-      reason: "Ngetem Menghambat Lalu Lintas",
-      notes: "Diverifikasi oleh Petugas 04 • Berita acara tersimpan",
-      verifier: "Petugas 04",
-      evidenceUrl: "/placeholder-angkot.jpg",
-      cropUrl: "/placeholder-crop.jpg",
-      aiConfidence: 95.0,
-    },
-    {
-      id: "ev-084",
-      trackId: "TRK-0128",
-      cameraCode: "surken",
-      cameraName: "Jl. Djuanda - Suryakencana",
-      cameraLabel: "Jl. Djuanda - Suryakencana",
-      detectedAt: "13 Nov 2026, 10:28:00 WIB",
-      timeWib: "10:28 WIB",
-      durationSeconds: 64.0,
-      thresholdSeconds: 60,
-      plateNumber: "F 1772 CD",
-      isPlateManual: true,
-      status: "Invalid",
-      reason: "Terjebak Antrean / Kemacetan Simpang (Bukan Pelanggaran)",
-      notes: "Alasan: Macet Total (Bukan Ngetem Disengaja)",
-      verifier: "Petugas 04",
-      evidenceUrl: "/placeholder-angkot.jpg",
-      cropUrl: "/placeholder-crop.jpg",
-      aiConfidence: 91.5,
-    },
-  ]);
+  // Konfigurasi kamera aktual dari backend (threshold & resolusi)
+  const [cameraConfigs, setCameraConfigs] = useState<Record<string, any>>({});
 
-  // Item Aktif yang Sedang Ditinjau di Panel Kanan
-  const [selectedItem, setSelectedItem] = useState<VerificationItem>(items[0]);
+  // Filter status & Server-side Pagination
+  const [filterStatus, setFilterStatus] = useState<"Semua" | "Pending" | "Valid" | "Invalid">("Semua");
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(10);
+  const [totalItems, setTotalItems] = useState<number>(0);
 
-  // Form State untuk Item yang Sedang Ditinjau
-  const [plateForm, setPlateForm] = useState<string>(items[0].plateNumber);
-  const [reasonForm, setReasonForm] = useState<string>(items[0].reason);
-  const [notesForm, setNotesForm] = useState<string>(items[0].notes);
+  // Daftar kejadian di halaman aktif
+  const [items, setItems] = useState<VerificationItem[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
 
-  // Sinkronisasi form saat ganti item aktif
+  // Modal Verifikasi Pop-up (dibuka saat klik Verifikasi / Detail)
+  const [selectedItem, setSelectedItem] = useState<VerificationItem | null>(null);
+  const [isEvidenceZoomed, setIsEvidenceZoomed] = useState<boolean>(false);
+
+  // Form State di dalam Modal Verifikasi (kosong untuk placeholder)
+  const [plateForm, setPlateForm] = useState<string>("");
+  const [reasonForm, setReasonForm] = useState<string>("");
+  const [notesForm, setNotesForm] = useState<string>("");
+
   useEffect(() => {
-    setPlateForm(selectedItem.plateNumber);
-    setReasonForm(selectedItem.reason);
-    setNotesForm(selectedItem.notes);
+    if (selectedItem) {
+      setPlateForm(selectedItem.plateNumber || "");
+      setReasonForm(selectedItem.reason || "");
+      setNotesForm(selectedItem.notes || "");
+      setIsEvidenceZoomed(false);
+    } else {
+      setPlateForm("");
+      setReasonForm("");
+      setNotesForm("");
+    }
   }, [selectedItem]);
 
-  // Fetch data statistik dan daftar kejadian antrean dari backend
+  // Ambil identitas user login untuk kolom Verifikator
   useEffect(() => {
-    async function loadData() {
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-      
-      // 1. Load Stats
+    const saved = localStorage.getItem("siloter_auth_user");
+    if (saved) {
       try {
-        const res = await fetch(`${apiUrl}/api/events/summary/stats`);
-        if (res.ok) {
-          const data = await res.json();
-          setKpiStats({
-            totalToday: data.total_today || 142,
-            pendingToday: data.pending_today || 12,
-            aiConfidencePercent: data.ai_confidence_percent || 94.8,
-          });
+        const u = JSON.parse(saved);
+        if (u?.name) {
+          setCurrentVerifier(u.name);
+          return;
         }
-      } catch (err) {
-        console.warn("Backend KPI stats offline, using defaults:", err);
-      }
-
-      // 2. Load Events List
-      try {
-        const resEvents = await fetch(`${apiUrl}/api/events?limit=50`);
-        if (resEvents.ok) {
-          const eventsData = await resEvents.json();
-          if (Array.isArray(eventsData) && eventsData.length > 0) {
-            const mappedItems: VerificationItem[] = eventsData.map((ev: any, idx: number) => {
-              const dt = ev.detected_at ? new Date(ev.detected_at) : new Date();
-              return {
-                id: ev.id,
-                trackId: ev.vehicle_track_id || `TRK-${String(130 + idx).padStart(4, "0")}`,
-                cameraCode: ev.camera_code || "empang",
-                cameraName: ev.camera_name || "Jl. Djuanda - Empang",
-                cameraLabel: ev.camera_name || "Jl. Djuanda - Empang",
-                detectedAt: dt.toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" }) + `, ` + dt.toLocaleTimeString("id-ID", { hour12: false }) + ` WIB`,
-                timeWib: dt.toLocaleTimeString("id-ID", { hour12: false }) + ` WIB`,
-                durationSeconds: ev.duration_seconds || 75,
-                thresholdSeconds: 60,
-                plateNumber: ev.plate_number || (idx === 0 ? "F 1934 AK" : idx === 1 ? "F 1802 BC" : "Belum Diinput"),
-                isPlateManual: Boolean(ev.plate_number),
-                status: (ev.validation_status as "Pending" | "Valid" | "Invalid") || "Pending",
-                reason: ev.reason || "Ngetem Menghambat Lalu Lintas",
-                notes: ev.notes || "Pengemudi berhenti di bahu jalan persimpangan melebihi toleransi waktu.",
-                verifier: "Budi Santoso, S.T.",
-                evidenceUrl: ev.evidence_image_url || "/placeholder-angkot.jpg",
-                cropUrl: ev.evidence_image_url || "/placeholder-crop.jpg",
-                aiConfidence: 94.5,
-              };
-            });
-            setItems(mappedItems);
-            setSelectedItem(mappedItems[0]);
-          }
-        }
-      } catch (err) {
-        console.warn("Backend events offline, using initial dataset:", err);
-      }
+      } catch {}
     }
-
-    loadData();
+    import("@/lib/supabase")
+      .then(async ({ supabase }) => {
+        const { data } = await supabase.auth.getUser();
+        if (data?.user?.email) {
+          setCurrentVerifier(data.user.user_metadata?.full_name || data.user.email);
+        }
+      })
+      .catch(() => {});
   }, []);
+
+  // Esc key closes verification modal
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSelectedItem(null);
+      }
+    };
+    if (selectedItem) {
+      window.addEventListener("keydown", handleKeyDown);
+    }
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [selectedItem]);
+
+  // Fetch Stats & Camera Configs
+  const loadStatsAndConfigs = useCallback(async () => {
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+    let camConfigMap: Record<string, any> = {};
+    try {
+      const camRes = await fetch(`${apiUrl}/api/cameras`);
+      if (camRes.ok) {
+        const camJson = await camRes.json();
+        if (Array.isArray(camJson)) {
+          camJson.forEach((c: any) => {
+            camConfigMap[c.camera_code] = c;
+          });
+          setCameraConfigs(camConfigMap);
+        }
+      }
+    } catch {}
+
+    try {
+      const res = await fetch(`${apiUrl}/api/events/summary/stats`);
+      if (res.ok) {
+        const data = await res.json();
+        setKpiStats({
+          totalToday: data.total_today ?? 0,
+          pendingToday: data.pending_today ?? 0,
+          aiConfidencePercent: data.ai_confidence_percent ?? 0,
+        });
+      }
+    } catch {}
+    return camConfigMap;
+  }, []);
+
+  // Server-Side Paginated Events Fetcher (mendukung ratusan/ribuan data tanpa batas 50)
+  const loadPaginatedEvents = useCallback(
+    async (camMapOverride?: Record<string, any>) => {
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+      const activeCamMap = camMapOverride || cameraConfigs;
+      setIsLoading(true);
+      try {
+        const params = new URLSearchParams({
+          limit: String(pageSize),
+          offset: String((currentPage - 1) * pageSize),
+        });
+        if (filterStatus !== "Semua") {
+          params.set("validation_status", filterStatus);
+        }
+
+        const resEvents = await fetch(`${apiUrl}/api/events/paginated?${params.toString()}`);
+        if (resEvents.ok) {
+          const payload = await resEvents.json();
+          const rows = Array.isArray(payload.items) ? payload.items : [];
+          setTotalItems(typeof payload.total === "number" ? payload.total : rows.length);
+
+          const mappedItems: VerificationItem[] = rows.map((ev: any, idx: number) => {
+            const dt = ev.detected_at ? new Date(ev.detected_at) : new Date();
+            const camCode = ev.camera_code || "empang";
+            const camCfg = activeCamMap[camCode];
+            const dateStr = dt.toLocaleDateString("id-ID", {
+              day: "2-digit",
+              month: "short",
+              year: "numeric",
+            });
+            const timeStr = dt.toLocaleTimeString("id-ID", { hour12: false });
+            return {
+              id: ev.id,
+              trackId: ev.vehicle_track_id || `TRK-${String(130 + idx).padStart(4, "0")}`,
+              cameraCode: camCode,
+              cameraName: ev.camera_name || camCfg?.camera_name || "Jl. Djuanda - Empang",
+              detectedAt: `${dateStr}, ${timeStr} WIB`,
+              dateWib: dateStr,
+              timeWib: `${timeStr} WIB`,
+              durationSeconds: ev.duration_seconds ?? 0,
+              thresholdSeconds: camCfg?.threshold_seconds || 60,
+              plateNumber: ev.plate_number || "",
+              isPlateManual: Boolean(ev.plate_number),
+              status: (ev.validation_status as "Pending" | "Valid" | "Invalid") || "Pending",
+              reason: ev.reason || "",
+              notes: ev.notes || "",
+              verifier: ev.verifier_name || "",
+              evidenceUrl: ev.evidence_image_url || "/placeholder-angkot.jpg",
+              cropUrl: ev.evidence_image_url || "/placeholder-crop.jpg",
+              aiConfidence: kpiStats.aiConfidencePercent || 0,
+            };
+          });
+          setItems(mappedItems);
+        }
+      } catch (err) {
+        console.warn("Backend paginated events offline:", err);
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [currentPage, pageSize, filterStatus, cameraConfigs, kpiStats.aiConfidencePercent]
+  );
+
+  useEffect(() => {
+    loadStatsAndConfigs().then((camMap) => {
+      loadPaginatedEvents(camMap);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentPage, pageSize, filterStatus]);
 
   // Real-time WebSocket connection to receive auto-capture alerts
   useEffect(() => {
@@ -283,7 +252,6 @@ export default function VerificationPage() {
                 : prev
             );
           } else if (data && data.event_type === "evidence_ready" && data.event_id) {
-            // Pembaruan URL gambar bukti Auto-Capture yang telah selesai diproses di background worker
             setItems((prev) =>
               prev.map((it) =>
                 it.id === data.event_id
@@ -305,54 +273,29 @@ export default function VerificationPage() {
                 : prev
             );
           } else if (data && (data.event_type === "loitering_alert" || (!data.event_type && data.event_id))) {
-            const camName = data.camera_name || (
-              data.camera_code === "empang" ? "Jl. Djuanda - Empang" :
-              data.camera_code === "surken" ? "Jl. Djuanda - Suryakencana" :
-              data.camera_code === "balaikota" ? "Jl. Djuanda - Balaikota" :
-              "Jl. Djuanda - Empang"
-            );
+            const camName =
+              data.camera_name ||
+              (data.camera_code === "empang"
+                ? "Jl. Djuanda - Empang"
+                : data.camera_code === "surken"
+                ? "Jl. Djuanda - Suryakencana"
+                : data.camera_code === "balaikota"
+                ? "Jl. Djuanda - Balaikota"
+                : "Jl. Djuanda - Empang");
 
             playAlertChime();
             toast.error(
               `Pelanggaran Baru Masuk Antrean: ${data.vehicle_track_id || "Kendaraan"} (${camName})`
             );
 
-            const newItem: VerificationItem = {
-              id: data.event_id,
-              trackId: data.vehicle_track_id || "TRK-0001",
-              cameraCode: data.camera_code || "empang",
-              cameraName: camName,
-              cameraLabel: camName,
-              detectedAt:
-                new Date().toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" }) +
-                `, ` +
-                new Date().toLocaleTimeString("id-ID", { hour12: false }) +
-                ` WIB`,
-              timeWib: new Date().toLocaleTimeString("id-ID", { hour12: false }) + ` WIB`,
-              durationSeconds: data.duration_seconds || 60,
-              thresholdSeconds: data.threshold_seconds || 60,
-              plateNumber: "Belum Diinput",
-              isPlateManual: false,
-              status: "Pending",
-              reason: "Ngetem Menghambat Lalu Lintas",
-              notes: "Auto-Capture sistem: Kendaraan terdeteksi berhenti di zona larangan.",
-              verifier: "Budi Santoso, S.T.",
-              evidenceUrl: data.evidence_url || "/placeholder-angkot.jpg",
-              cropUrl: data.evidence_url || "/placeholder-crop.jpg",
-              aiConfidence: 94.5,
-            };
-
-            setItems((prev) => {
-              if (prev.some((it) => it.id === data.event_id)) {
-                return prev;
-              }
-              return [newItem, ...prev];
-            });
             setKpiStats((prev) => ({
               ...prev,
               totalToday: prev.totalToday + 1,
               pendingToday: prev.pendingToday + 1,
             }));
+
+            // Refresh halaman aktif agar sinkron dengan server-side pagination
+            loadPaginatedEvents();
           }
         } catch {
           // ignore non-json pings
@@ -367,10 +310,11 @@ export default function VerificationPage() {
         ws.close();
       }
     };
-  }, []);
+  }, [loadPaginatedEvents]);
 
   // Action: Tandai Valid
   const handleMarkValid = async () => {
+    if (!selectedItem) return;
     try {
       const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
       await fetch(`${apiUrl}/api/events/${selectedItem.id}/validate`, {
@@ -378,47 +322,34 @@ export default function VerificationPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           validation_status: "Valid",
-          plate_number: plateForm,
-          reason: reasonForm,
-          notes: notesForm,
+          plate_number: plateForm || undefined,
+          reason: reasonForm || undefined,
+          notes: notesForm || undefined,
         }),
       });
     } catch (e) {
       console.warn("Validasi disimpan lokal:", e);
     }
 
-    const updated = items.map((it) =>
-      it.id === selectedItem.id
-        ? {
-            ...it,
-            status: "Valid" as const,
-            plateNumber: plateForm,
-            reason: reasonForm,
-            notes: notesForm,
-          }
-        : it
-    );
-    setItems(updated);
-    setSelectedItem((prev) => ({ ...prev, status: "Valid" }));
-    setKpiStats((prev) => ({
-      ...prev,
-      pendingToday: Math.max(0, prev.pendingToday - 1),
-    }));
     toast.success(`Kejadian ${selectedItem.trackId} terkonfirmasi VALID.`);
+    setSelectedItem(null);
+    await loadStatsAndConfigs();
+    await loadPaginatedEvents();
   };
 
   // Action: Edit & Valid
   const handleEditAndValid = async () => {
+    if (!selectedItem) return;
     if (!plateForm.trim()) {
       toast.error("Nomor plat polisi wajib diisi.");
       return;
     }
     await handleMarkValid();
-    toast.info("Perubahan data plat dan catatan berhasil disimpan.");
   };
 
   // Action: Tandai Invalid
   const handleMarkInvalid = async () => {
+    if (!selectedItem) return;
     try {
       const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
       await fetch(`${apiUrl}/api/events/${selectedItem.id}/validate`, {
@@ -426,31 +357,18 @@ export default function VerificationPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           validation_status: "Invalid",
-          reason: reasonForm,
-          notes: notesForm,
+          reason: reasonForm || undefined,
+          notes: notesForm || undefined,
         }),
       });
     } catch (e) {
       console.warn("Validasi disimpan lokal:", e);
     }
 
-    const updated = items.map((it) =>
-      it.id === selectedItem.id
-        ? {
-            ...it,
-            status: "Invalid" as const,
-            reason: reasonForm,
-            notes: notesForm,
-          }
-        : it
-    );
-    setItems(updated);
-    setSelectedItem((prev) => ({ ...prev, status: "Invalid" }));
-    setKpiStats((prev) => ({
-      ...prev,
-      pendingToday: Math.max(0, prev.pendingToday - 1),
-    }));
     toast.warning(`Kejadian ${selectedItem.trackId} ditolak (INVALID / Bukan Ngetem).`);
+    setSelectedItem(null);
+    await loadStatsAndConfigs();
+    await loadPaginatedEvents();
   };
 
   return (
@@ -462,27 +380,22 @@ export default function VerificationPage() {
           KONTEN UTAMA: VERIFIKASI PELANGGARAN
           ========================================================================= */}
       <div className="flex-1 flex flex-col h-screen overflow-y-auto">
-        {/* NAVBAR MODULAR (Profil & Logout konsisten) */}
-        <Navbar />
-
-        {/* WORKSPACE AREA */}
         <main className="p-8 space-y-6 max-w-7xl w-full mx-auto">
-          {/* HEADER HALAMAN (Item 3: Di dalam halaman, konsisten, tanpa emoji) */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          {/* BARIS HEADER: JUDUL + SUBJUDUL DI KIRI, PROFILE DI KANAN */}
+          <div className="flex items-start justify-between gap-4">
             <div>
-              <div className="flex items-center gap-2.5">
-                <h1 className="text-2xl md:text-3xl font-semibold text-slate-900 tracking-tight">
-                  Verifikasi Pelanggaran
-                </h1>
-              </div>
-              <p className="text-xs text-slate-500 mt-1">
-                Pemeriksaan bukti insiden ngetem angkutan umum dan validasi nomor polisi secara manual oleh petugas (HITL).
+              <h1 className="text-2xl font-semibold text-slate-900 tracking-tight leading-tight">
+                Verifikasi Pelanggaran
+              </h1>
+              <p className="text-xs text-slate-500 mt-1 max-w-2xl">
+                Pemeriksaan riwayat pelanggaran loitering dan validasi bukti CCTV secara manual oleh petugas (Human-in-the-Loop).
               </p>
             </div>
+            <UserProfileMenu />
           </div>
 
           {/* ===================================================================
-              BARIS 1: 3 KARTU KPI RINGKASAN (MATCHING COMMAND CENTER HARMONY)
+              BARIS 1: 3 KARTU KPI RINGKASAN
               =================================================================== */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {/* KPI 1: Terdeteksi Hari Ini */}
@@ -528,7 +441,13 @@ export default function VerificationPage() {
                 <span className="text-3xl font-semibold text-blue-600">
                   {kpiStats.aiConfidencePercent}%
                 </span>
-                <span className="text-xs font-medium text-slate-500">Tinggi</span>
+                <span className="text-xs font-medium text-slate-500">
+                  {kpiStats.aiConfidencePercent >= 80
+                    ? "Tinggi"
+                    : kpiStats.aiConfidencePercent > 0
+                    ? "Aktif"
+                    : "Standby"}
+                </span>
               </div>
               <span className="text-[11px] text-slate-400 font-medium mt-1 block">
                 Model produksi YOLOv8s ONNX
@@ -538,319 +457,307 @@ export default function VerificationPage() {
           </div>
 
           {/* ===================================================================
-              BARIS 2: DUA KOLOM (KIRI: ANTREAN VERIFIKASI; KANAN: WORKSPACE DETAIL)
+              BARIS 2: TABEL RIWAYAT PELANGGARAN & LOG AUDIT (SERVER-SIDE PAGINATED)
               =================================================================== */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* =================================================================
-                KOLOM KIRI (5/12): ANTREAN VERIFIKASI
-                ================================================================= */}
-            <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 flex flex-col justify-between">
+          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                {/* Header Antrean */}
-                <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100">
-                  <div className="flex items-center gap-2">
-                    <FileText className="w-4 h-4 text-blue-600" />
-                    <h2 className="text-xs font-semibold text-slate-900">
-                      Antrean Verifikasi
-                    </h2>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[11px] text-slate-400 font-medium">Durasi Terlama</span>
-                    <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[10px] font-semibold">
-                      {kpiStats.pendingToday} Pending
-                    </span>
-                  </div>
-                </div>
-
-                {/* List Item Antrean */}
-                <div className="space-y-2.5">
-                  {Array.from(new Map(items.map((it) => [it.id, it])).values())
-                    .slice((queuePage - 1) * queuePageSize, queuePage * queuePageSize)
-                    .map((it) => {
-                    const isSelected = selectedItem.id === it.id;
-                    const isPending = it.status === "Pending";
-                    const isValid = it.status === "Valid";
-                    const isInvalid = it.status === "Invalid";
-
-                    return (
-                      <div
-                        key={it.id}
-                        onClick={() => setSelectedItem(it)}
-                        className={`p-3 rounded-2xl border transition-all cursor-pointer ${
-                          isSelected
-                            ? "bg-blue-50/50 border-blue-500 shadow-xs ring-1 ring-blue-400"
-                            : "bg-white hover:bg-slate-50 border-slate-200/80"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between mb-1.5">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-sans font-semibold font-semibold text-xs text-slate-900 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
-                              {it.trackId}
-                            </span>
-                          </div>
-
-                          {isValid && (
-                            <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold flex items-center gap-1">
-                              <Check className="w-3 h-3" /> Valid
-                            </span>
-                          )}
-                          {isInvalid && (
-                            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-semibold flex items-center gap-1">
-                              <X className="w-3 h-3" /> Invalid
-                            </span>
-                          )}
-                          {isPending && (
-                            <span className="text-[10px] font-sans font-semibold text-slate-400">
-                              {it.timeWib}
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="flex items-center justify-between text-xs text-slate-500">
-                          <span className="flex items-center gap-1 truncate max-w-[180px]">
-                            <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                            {it.cameraLabel}
-                          </span>
-
-                          {/* Badge Durasi Berhenti */}
-                          <div className="flex items-center gap-2">
-                            {it.plateNumber && !isValid && !isInvalid && (
-                              <span className="font-semibold text-slate-800 text-[11px]">
-                                {it.plateNumber}
-                              </span>
-                            )}
-                            <span
-                              className={`text-[10px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1 ${
-                                isPending
-                                    ? "bg-red-50 text-red-600 border border-red-200"
-                                  : "text-slate-500"
-                              }`}
-                            >
-                              <Clock className="w-3 h-3" />
-                              {it.durationSeconds}s (+{Math.round(it.durationSeconds - it.thresholdSeconds)}s)
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Catatan verifikator jika sudah diverifikasi */}
-                        {!isPending && (
-                          <div className="mt-2 pt-2 border-t border-slate-100 text-[10px] text-slate-400 flex items-center justify-between">
-                            <span>{it.notes}</span>
-                            <span className="font-semibold text-slate-700">{it.plateNumber}</span>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+                <h2 className="text-sm font-semibold text-slate-900">
+                  Riwayat Pelanggaran &amp; Log Audit
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Klik tombol Verifikasi untuk melihat foto bukti CCTV dan memberikan keputusan Valid / Invalid
+                </p>
               </div>
 
-              {/* Pagination Antrean Bawah (Revisi Item 7) */}
-              <div className="flex items-center justify-between pt-3 mt-3 border-t border-slate-100 text-xs text-slate-500">
-                <span>
-                  Hal. {queuePage} dari {Math.ceil(items.length / queuePageSize) || 1} (Total {items.length})
-                </span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    disabled={queuePage <= 1}
-                    onClick={() => setQueuePage((p) => Math.max(1, p - 1))}
-                    aria-label="Halaman sebelumnya"
-                    className="p-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                  >
-                    <ChevronLeft className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={queuePage >= Math.ceil(items.length / queuePageSize)}
-                    onClick={() => setQueuePage((p) => Math.min(Math.ceil(items.length / queuePageSize), p + 1))}
-                    aria-label="Halaman berikutnya"
-                    className="p-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                  >
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
+              <RubberSegment
+                options={[
+                  { value: "Semua", label: "Semua" },
+                  {
+                    value: "Pending",
+                    label: "Pending",
+                    badge: kpiStats.pendingToday > 0 ? kpiStats.pendingToday : undefined,
+                    badgeColor: "bg-amber-100 text-amber-700",
+                  },
+                  { value: "Valid", label: "Valid", badgeColor: "bg-red-100 text-red-700" },
+                  { value: "Invalid", label: "Invalid", badgeColor: "bg-slate-200 text-slate-600" },
+                ]}
+                value={filterStatus}
+                onChange={(st) => {
+                  setFilterStatus(st as "Semua" | "Pending" | "Valid" | "Invalid");
+                  setCurrentPage(1);
+                }}
+                size="sm"
+              />
             </div>
 
-            {/* =================================================================
-                KOLOM KANAN (7/12): DETAIL VERIFIKASI & HASIL KEPUTUSAN
-                ================================================================= */}
-            <div className="lg:col-span-7 flex flex-col gap-4">
-              {/* Header Box Detail Item Terpilih */}
-              <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5">
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h2 className="text-lg font-semibold text-slate-900 tracking-tight font-sans font-semibold">
-                      {selectedItem.trackId}
-                    </h2>
-                    <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-700 font-semibold text-[10px] border border-blue-200 uppercase">
-                      {selectedItem.status === "Pending" ? "DALAM TINJAUAN" : selectedItem.status}
-                    </span>
-                  </div>
-                </div>
-
-                <p className="text-xs text-slate-500 mb-4">
-                  <span className="font-semibold text-slate-700">{selectedItem.cameraName}</span> &bull; {selectedItem.detectedAt} &bull; Ambang Batas Zona: <strong className="text-slate-800">{selectedItem.thresholdSeconds}s</strong>
-                </p>
-
-                {/* Banner Durasi Ngetem Merah */}
-                <div className="bg-red-50/70 border border-red-200 rounded-2xl p-4 flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <div className="w-9 h-9 rounded-xl bg-red-100 text-red-600 flex items-center justify-center shrink-0">
-                      <AlertTriangle className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <span className="text-[10px] font-semibold text-red-600 uppercase tracking-wider block">
-                        DURASI NGETEM
-                      </span>
-                      <div className="flex items-baseline gap-2 mt-0.5">
-                        <span className="text-2xl font-semibold text-red-600">
-                          {selectedItem.durationSeconds} Detik
-                        </span>
-                        <span className="text-xs font-semibold text-red-500">
-                          (+{(selectedItem.durationSeconds - selectedItem.thresholdSeconds).toFixed(1)}s Lewat Batas)
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* ===============================================================
-                  FOTO BUKTI AUTO-CAPTURE (KIRI: CCTV FRAME; KANAN: CROP DETAIL KENDARAAN)
-                  =============================================================== */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* 1. Bukti CCTV Penuh */}
-                <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-3.5 flex flex-col justify-between">
-                  <div className="flex items-center justify-between mb-2 text-xs">
-                    <span className="font-semibold text-slate-900 flex items-center gap-1.5">
-                      <Video className="w-3.5 h-3.5 text-blue-600" />
-                      Bukti CCTV
-                    </span>
-                    <span className="text-[10px] font-sans font-semibold text-slate-400">
-                      CAM-01 &bull; 1920x1080 @ ~1 FPS
-                    </span>
-                  </div>
-
-                  {/* Frame Area */}
-                  <div className="relative aspect-video rounded-xl overflow-hidden bg-slate-950 border border-slate-200 group">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={selectedItem.evidenceUrl || `http://localhost:8000/api/stream/${selectedItem.cameraCode}`}
-                      alt="Bukti CCTV"
-                      className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-102"
-                      onError={(e) => {
-                        (e.target as HTMLImageElement).src = `http://localhost:8000/api/stream/${selectedItem.cameraCode}`;
-                      }}
-                    />
-                    <div className="absolute top-2.5 left-2.5 bg-slate-950/80 backdrop-blur-xs text-white text-[10px] font-semibold px-2 py-0.5 rounded-md border border-slate-700/80 flex items-center gap-1.5 shadow-xs">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                      Auto-Capture Inset Zoom &amp; Enhanced
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between text-[10px] text-slate-500 mt-2 pt-2 border-t border-slate-100">
-                    <span className="font-sans font-semibold">Model: YOLOv8s ONNX (ByteTrack)</span>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => toast.info("Zoom In frame CCTV")}
-                        aria-label="Perbesar frame bukti CCTV"
-                        className="p-1 hover:bg-slate-100 rounded text-slate-600 cursor-pointer"
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-100 bg-slate-50/70 text-xs font-semibold text-slate-600">
+                    <th className="py-3 px-6">Track ID</th>
+                    <th className="py-3 px-6">Nomor Plat</th>
+                    <th className="py-3 px-6">Lokasi</th>
+                    <th className="py-3 px-6">Tanggal dan Waktu</th>
+                    <th className="py-3 px-6">Durasi</th>
+                    <th className="py-3 px-6">Status</th>
+                    <th className="py-3 px-6 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {isLoading ? (
+                    <tr>
+                      <td colSpan={7} className="py-10 text-center text-slate-400 text-xs">
+                        Memuat data pelanggaran dari server...
+                      </td>
+                    </tr>
+                  ) : items.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-10 text-center text-slate-400 text-xs">
+                        Tidak ada data pelanggaran untuk filter saat ini.
+                      </td>
+                    </tr>
+                  ) : (
+                    Array.from(new Map(items.map((it) => [it.id, it])).values()).map((row) => (
+                      <tr
+                        key={row.id}
+                        onClick={() => setSelectedItem(row)}
+                        className="hover:bg-slate-50/80 transition-colors cursor-pointer"
                       >
-                        <ZoomIn className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => toast.success("Foto bukti CCTV diunduh (.jpg)")}
-                        aria-label="Unduh foto bukti CCTV"
-                        className="p-1 hover:bg-slate-100 rounded text-slate-600 cursor-pointer"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
+                        <td className="py-4 px-6 font-sans font-semibold text-slate-800">
+                          {row.trackId}
+                        </td>
+                        <td className="py-4 px-6">
+                          <span className="font-sans font-semibold text-slate-900 px-2 py-0.5 rounded bg-slate-100 border border-slate-200">
+                            {row.plateNumber || "Belum Diinput"}
+                          </span>
+                        </td>
+                        <td className="py-4 px-6 font-medium text-slate-700">
+                          {row.cameraName}
+                        </td>
+                        <td className="py-4 px-6 font-sans font-semibold text-slate-500 text-xs">
+                          {row.detectedAt}
+                        </td>
+                        <td className="py-4 px-6 font-sans font-semibold text-red-600">
+                          {row.durationSeconds} Detik
+                        </td>
+                        <td className="py-4 px-6">
+                          <span
+                            className={`inline-flex px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold ${
+                              row.status === "Valid"
+                                ? "bg-red-50 text-red-600 border border-red-200"
+                                : row.status === "Invalid"
+                                ? "bg-slate-100 text-slate-600 border border-slate-200"
+                                : "bg-amber-50 text-amber-600 border border-amber-200"
+                            }`}
+                          >
+                            {row.status}
+                          </span>
+                        </td>
+                        <td className="py-4 px-6 text-right">
+                          {row.status === "Pending" ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedItem(row);
+                              }}
+                              className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs shadow-xs transition-colors cursor-pointer"
+                            >
+                              Verifikasi
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedItem(row);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 text-slate-600 hover:text-blue-600 hover:bg-blue-50 font-semibold text-xs transition-colors cursor-pointer"
+                              title="Lihat Detail & Edit Verifikasi"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Tinjau</span>
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
 
-                {/* ===============================================================
-                    2. DETAIL FOTO KENDARAAN (CROP BUKTI FISIK)
-                    ATURAN REVISI UI SILOTER:
-                    - Model AI TIDAK BISA OCR/ANPR plat nomor.
-                    - Digantikan dengan foto crop kendaraan dan panduan inspeksi visual.
-                    =============================================================== */}
-                <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-3.5 flex flex-col justify-between">
-                  <div className="flex items-center justify-between mb-2 text-xs">
-                    <span className="font-semibold text-slate-900 flex items-center gap-1.5">
-                      <Car className="w-3.5 h-3.5 text-blue-600" />
-                      DETAIL KENDARAAN (CROP BUKTI)
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-[10px] font-semibold">
-                      Single-Class AI &bull; Conf {selectedItem.aiConfidence}%
-                    </span>
-                  </div>
+            {/* Unified Table Pagination (Server-Side) */}
+            <TablePagination
+              totalItems={totalItems}
+              currentPage={currentPage}
+              pageSize={pageSize}
+              onPageChange={(page) => setCurrentPage(page)}
+              onPageSizeChange={(size) => setPageSize(size)}
+              itemLabel="kejadian"
+            />
+          </div>
+        </main>
+      </div>
 
-                  {/* Crop Image Area */}
-                  <div className="relative aspect-video rounded-xl overflow-hidden bg-slate-900 border border-slate-200 flex items-center justify-center">
-                    <div className="text-center p-4">
-                      <div className="text-xs font-sans font-semibold font-semibold text-white bg-slate-800/90 px-3 py-1.5 rounded-lg border border-slate-700 inline-block mb-2">
-                        {selectedItem.plateNumber}
-                      </div>
-                      <p className="text-[10px] text-slate-400">
-                        Crop Otomatis Frame Bounding Box Angkot
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Panduan Inspeksi Visual Petugas */}
-                  <div className="mt-2 pt-2 border-t border-slate-100 text-[10px] text-slate-500">
-                    <div className="flex items-center justify-between font-medium">
-                      <span>Warna Bodi: Hijau Kota Bogor</span>
-                      <span className="text-blue-600 font-semibold">Anchor Point di ROI: OK</span>
-                    </div>
-                    <p className="text-[9.5px] text-slate-400 mt-0.5">
-                      Pemeriksaan visual oleh operator Dishub sebelum penerbitan berita acara.
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              {/* ===============================================================
-                  FORM HASIL VERIFIKASI (HUMAN-IN-THE-LOOP OPERATOR)
-                  =============================================================== */}
-              <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5">
-                <div className="flex items-center justify-between mb-4 pb-2 border-b border-slate-100">
-                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-900 flex items-center gap-2">
-                    <FileText className="w-4 h-4 text-blue-600" />
-                    <span>Hasil Verifikasi</span>
+      {/* =========================================================================
+          POP-UP MODAL VERIFIKASI PELANGGARAN (FOTO BUKTI CCTV + FORM VERIFIKASI)
+          ========================================================================= */}
+      {selectedItem && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
+          onClick={() => setSelectedItem(null)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-4xl w-full border border-slate-200 shadow-2xl overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header Modal */}
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/60">
+              <div>
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <h3 className="text-base font-semibold text-slate-900">
+                    Verifikasi Kejadian {selectedItem.trackId}
                   </h3>
-                  <span className="text-[11px] text-slate-400">
-                    Target Tabel: <strong className="font-sans font-semibold text-slate-600">violation_events</strong>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold border uppercase ${
+                      selectedItem.status === "Valid"
+                        ? "bg-red-50 text-red-600 border-red-200"
+                        : selectedItem.status === "Invalid"
+                        ? "bg-slate-100 text-slate-600 border-slate-200"
+                        : "bg-amber-50 text-amber-700 border-amber-200"
+                    }`}
+                  >
+                    {selectedItem.status === "Pending" ? "MENUNGGU VERIFIKASI" : selectedItem.status}
                   </span>
                 </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  <strong className="font-semibold text-slate-700">{selectedItem.cameraName}</strong> &bull; {selectedItem.detectedAt} &bull; Ambang Batas:{" "}
+                  <strong className="font-semibold text-slate-700">{selectedItem.thresholdSeconds}s</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedItem(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
 
-                <div className="space-y-4">
-                  {/* Baris 1: ID Objek & Koreksi Plat */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {/* Read-only: ID Objek ByteTrack */}
-                    <div>
-                      <label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block mb-1">
-                        IDENTIFIKASI OBJEK AI (BYTE TRACK)
-                      </label>
-                      <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700">
-                        <span>{selectedItem.trackId} (Single-Class Detected)</span>
-                        <Lock className="w-3.5 h-3.5 text-slate-400" />
-                      </div>
-                      <p className="text-[10px] text-slate-400 mt-1">
-                        Kolom: vehicle_track_id &bull; Hasil inferensi spatio-temporal model.
-                      </p>
+            {/* Body Modal */}
+            <div className="p-6 space-y-5 max-h-[82vh] overflow-y-auto">
+              {/* Banner Durasi Ngetem */}
+              <div className="bg-red-50/70 border border-red-200 rounded-2xl p-3.5 flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-red-100 text-red-600 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-semibold text-red-600 uppercase tracking-wider block">
+                      DURASI NGETEM DI ZONA LARANGAN
+                    </span>
+                    <div className="flex items-baseline gap-2 mt-0.5">
+                      <span className="text-xl font-semibold text-red-600">
+                        {selectedItem.durationSeconds} Detik
+                      </span>
+                      <span className="text-xs font-semibold text-red-500">
+                        (+{Math.max(0, selectedItem.durationSeconds - selectedItem.thresholdSeconds)}s Lewat Batas)
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <span className="text-[11px] font-medium text-slate-500 hidden sm:inline">
+                  {selectedItem.cameraCode.toUpperCase()} &bull; {cameraConfigs[selectedItem.cameraCode]?.resolution?.width || 1920}x{cameraConfigs[selectedItem.cameraCode]?.resolution?.height || 1080}
+                </span>
+              </div>
+
+              {/* 2 Kolom: Kiri Foto Bukti CCTV, Kanan Form Verifikasi */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                {/* Kiri (6/12): Foto Bukti Auto-Capture CCTV */}
+                <div className="lg:col-span-6 space-y-3">
+                  <div className="bg-slate-50 rounded-2xl border border-slate-200/80 p-3">
+                    <div className="flex items-center justify-between mb-2 text-xs">
+                      <span className="font-semibold text-slate-900 flex items-center gap-1.5">
+                        <Video className="w-3.5 h-3.5 text-blue-600" />
+                        Bukti Auto-Capture CCTV
+                      </span>
+                      <span className="text-[10px] font-semibold text-slate-500">
+                        YOLOv8s ONNX &bull; ByteTrack
+                      </span>
                     </div>
 
-                    {/* Wajib Periksa: Koreksi Plat Nomor Manual */}
+                    <div
+                      className={`relative aspect-video rounded-xl overflow-hidden bg-slate-950 border border-slate-200 cursor-pointer ${
+                        isEvidenceZoomed ? "ring-2 ring-blue-500" : ""
+                      }`}
+                      onClick={() => setIsEvidenceZoomed((z) => !z)}
+                      title="Klik untuk zoom gambar bukti"
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={selectedItem.evidenceUrl}
+                        alt={`Bukti ${selectedItem.trackId}`}
+                        className={`w-full h-full object-cover transition-transform duration-300 ${
+                          isEvidenceZoomed ? "scale-125" : "scale-100"
+                        }`}
+                        onError={(e) => {
+                          (e.target as HTMLImageElement).src = "/placeholder-angkot.jpg";
+                        }}
+                      />
+                      <div className="absolute top-2.5 left-2.5 bg-slate-950/80 backdrop-blur-xs text-white text-[10px] font-semibold px-2 py-0.5 rounded-md border border-slate-700/80 flex items-center gap-1.5">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                        Auto-Capture Inset &amp; Watermark
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between text-[11px] text-slate-500 mt-2.5 pt-2 border-t border-slate-200/70">
+                      <span className="flex items-center gap-1.5">
+                        <Car className="w-3.5 h-3.5 text-blue-600" />
+                        Plat saat ini: <strong className="text-slate-800">{selectedItem.plateNumber || "Belum Diinput"}</strong>
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setIsEvidenceZoomed((z) => !z)}
+                          className="p-1.5 hover:bg-slate-200/60 rounded-lg text-slate-600 cursor-pointer"
+                          title="Zoom Foto Bukti"
+                        >
+                          <ZoomIn className="w-3.5 h-3.5" />
+                        </button>
+                        <a
+                          href={selectedItem.evidenceUrl}
+                          download={`bukti_${selectedItem.trackId}.jpg`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="p-1.5 hover:bg-slate-200/60 rounded-lg text-slate-600 cursor-pointer"
+                          title="Unduh Foto Bukti"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                        </a>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Kanan (6/12): Form Hasil Verifikasi */}
+                <div className="lg:col-span-6 space-y-4">
+                  <div className="grid grid-cols-1 gap-3.5">
+                    <div>
+                      <label className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block mb-1">
+                        IDENTIFIKASI OBJEK AI (BYTETRACK)
+                      </label>
+                      <div className="flex items-center justify-between px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700">
+                        <span>{selectedItem.trackId} (Angkot Terdeteksi)</span>
+                        <Lock className="w-3.5 h-3.5 text-slate-400" />
+                      </div>
+                    </div>
+
                     <div>
                       <div className="flex items-center justify-between mb-1">
                         <label className="text-[11px] font-semibold text-slate-900 uppercase tracking-wider">
-                          KOREKSI PLAT
+                          KOREKSI PLAT NOMOR
                         </label>
                         <span className="text-[10px] font-semibold text-red-600">*Wajib periksa</span>
                       </div>
@@ -859,120 +766,113 @@ export default function VerificationPage() {
                           type="text"
                           value={plateForm}
                           onChange={(e) => setPlateForm(e.target.value.toUpperCase())}
-                          placeholder="F 1934 AK"
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-sans font-semibold text-xs font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500 uppercase pr-8"
+                          placeholder="Contoh: F 1934 AK (isi nomor polisi angkot)"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-sans font-semibold text-xs text-slate-900 placeholder:text-slate-400 placeholder:font-normal placeholder:normal-case focus:outline-none focus:ring-2 focus:ring-blue-500 uppercase pr-8"
                         />
                         <button
                           type="button"
-                          onClick={() => setPlateForm(selectedItem.plateNumber)}
+                          onClick={() => setPlateForm(selectedItem.plateNumber || "")}
                           title="Reset ke nilai awal"
-                          aria-label="Reset nomor plat"
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
                         >
                           <RotateCcw className="w-3.5 h-3.5" />
                         </button>
                       </div>
-                      <p className="text-[10px] text-slate-400 mt-1">
-                        Kolom: plat_nomor_koreksi &bull; Format: [Huruf] [Nomor] [Seri]
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Baris 2: Alasan Kejadian (Glide Select) */}
-                  <div>
-                    <label className="text-xs font-semibold text-slate-500 block mb-1">
-                      Alasan Kejadian
-                    </label>
-                    <GlideSelect
-                      value={reasonForm}
-                      onChange={(val) => setReasonForm(val)}
-                      options={[
-                        {
-                          value: "Ngetem Menghambat Lalu Lintas",
-                          label: "Ngetem Menghambat Lalu Lintas",
-                          tag: "Pelanggaran",
-                        },
-                        {
-                          value: "Menurunkan / Menaikkan Penumpang di Luar Halte",
-                          label: "Menurunkan / Menaikkan Penumpang di Luar Halte",
-                          tag: "Pelanggaran",
-                        },
-                        {
-                          value: "Terjebak Antrean / Kemacetan Simpang (Bukan Pelanggaran)",
-                          label: "Terjebak Antrean / Kemacetan Simpang (Bukan Pelanggaran)",
-                          tag: "Non-Pelanggaran",
-                        },
-                        {
-                          value: "Mogok / Kendala Teknis Kendaraan",
-                          label: "Mogok / Kendala Teknis Kendaraan",
-                          tag: "Darurat",
-                        },
-                      ]}
-                      size="md"
-                      className="w-full"
-                    />
-                  </div>
-
-                  {/* Baris 3: Catatan Petugas */}
-                  <div>
-                    <label className="text-xs font-semibold text-slate-500 block mb-1">
-                      Catatan Petugas (Opsional)
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={notesForm}
-                      onChange={(e) => setNotesForm(e.target.value)}
-                      placeholder="Masukkan catatan spesifik operator lapangan..."
-                      className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500"
-                    />
-                  </div>
-
-                  {/* Baris 4: Info Verifikator & Tombol Aksi */}
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-3 border-t border-slate-100">
-                    <div className="text-xs text-slate-500">
-                      <span>Verifikator: </span>
-                      <strong className="text-slate-800 font-semibold">{selectedItem.verifier}</strong>
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      {/* Tombol Tolak (Invalid) */}
-                      <button
-                        type="button"
-                        onClick={handleMarkInvalid}
-                        className="px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                        <span>Invalid</span>
-                      </button>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-600 block mb-1">
+                        Alasan Kejadian
+                      </label>
+                      <GlideSelect
+                        value={reasonForm}
+                        onChange={(val) => setReasonForm(val)}
+                        placeholder="Pilih alasan kejadian / kategori pelanggaran..."
+                        options={[
+                          {
+                            value: "Ngetem Menghambat Lalu Lintas",
+                            label: "Ngetem Menghambat Lalu Lintas",
+                            tag: "Pelanggaran",
+                          },
+                          {
+                            value: "Menurunkan / Menaikkan Penumpang di Luar Halte",
+                            label: "Menurunkan / Menaikkan Penumpang di Luar Halte",
+                            tag: "Pelanggaran",
+                          },
+                          {
+                            value: "Terjebak Antrean / Kemacetan Simpang (Bukan Pelanggaran)",
+                            label: "Terjebak Antrean / Kemacetan Simpang (Bukan Pelanggaran)",
+                            tag: "Non-Pelanggaran",
+                          },
+                          {
+                            value: "Mogok / Kendala Teknis Kendaraan",
+                            label: "Mogok / Kendala Teknis Kendaraan",
+                            tag: "Darurat",
+                          },
+                        ]}
+                        size="md"
+                        className="w-full"
+                      />
+                    </div>
 
-                      {/* Tombol Edit & Valid */}
-                      <button
-                        type="button"
-                        onClick={handleEditAndValid}
-                        className="px-4 py-2.5 rounded-xl border border-blue-300 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        <span>Edit &amp; Valid</span>
-                      </button>
-
-                      {/* Tombol Valid */}
-                      <button
-                        type="button"
-                        onClick={handleMarkValid}
-                        className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-xs font-semibold transition-all flex items-center gap-1.5 shadow-xs cursor-pointer"
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                        <span>Valid</span>
-                      </button>
+                    <div>
+                      <label className="text-xs font-semibold text-slate-600 block mb-1">
+                        Catatan Petugas (Opsional)
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={notesForm}
+                        onChange={(e) => setNotesForm(e.target.value)}
+                        placeholder="Tambahkan catatan petugas lapangan (misal: Lokasi detail kendaraan, kondisi lalu lintas sekitar, atau ciri angkot)..."
+                        className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500"
+                      />
                     </div>
                   </div>
                 </div>
               </div>
+
+              {/* Footer Modal: Info Verifikator & Tombol Aksi */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-4 border-t border-slate-100">
+                <div className="text-xs text-slate-500">
+                  <span>Verifikator: </span>
+                  <strong className="text-slate-800 font-semibold">
+                    {selectedItem.verifier || currentVerifier}
+                  </strong>
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap justify-end">
+                  <button
+                    type="button"
+                    onClick={handleMarkInvalid}
+                    className="px-4 py-2 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    <span>Invalid</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleEditAndValid}
+                    className="px-4 py-2 rounded-xl border border-blue-300 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>Edit &amp; Valid</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleMarkValid}
+                    className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition-all flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Valid</span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
-        </main>
-      </div>
+        </div>
+      )}
     </div>
   );
 }
-

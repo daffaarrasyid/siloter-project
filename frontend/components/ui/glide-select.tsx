@@ -21,6 +21,7 @@ export interface GlideSelectProps {
   disabled?: boolean;
   prefixIcon?: React.ReactNode;
   ariaLabel?: string;
+  direction?: "auto" | "up" | "down";
 }
 
 export function GlideSelect({
@@ -34,8 +35,10 @@ export function GlideSelect({
   disabled = false,
   prefixIcon,
   ariaLabel,
+  direction = "auto",
 }: GlideSelectProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const [openUpward, setOpenUpward] = useState(direction === "up");
   const [highlightIndex, setHighlightIndex] = useState<number | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -49,12 +52,22 @@ export function GlideSelect({
   const selectedIndex = normalizedOptions.findIndex((opt) => opt.value === value);
   const selectedOption = selectedIndex >= 0 ? normalizedOptions[selectedIndex] : null;
 
-  // Set highlight to selected item upon opening
+  // Set highlight to selected item and determine upward/downward placement upon opening
   useEffect(() => {
     if (isOpen) {
       setHighlightIndex(selectedIndex >= 0 ? selectedIndex : 0);
+      if (direction === "up") {
+        setOpenUpward(true);
+      } else if (direction === "down") {
+        setOpenUpward(false);
+      } else if (containerRef.current && typeof window !== "undefined") {
+        const rect = containerRef.current.getBoundingClientRect();
+        const spaceBelow = window.innerHeight - rect.bottom;
+        const spaceAbove = rect.top;
+        setOpenUpward(spaceBelow < 220 && spaceAbove > spaceBelow);
+      }
     }
-  }, [isOpen, selectedIndex]);
+  }, [isOpen, selectedIndex, direction]);
 
   // Handle outside click to close
   useEffect(() => {
@@ -187,7 +200,9 @@ export function GlideSelect({
           ref={listRef}
           role="listbox"
           tabIndex={-1}
-          className={`absolute z-50 mt-1.5 min-w-[190px] w-max max-w-[280px] bg-white rounded-xl border border-slate-200/90 shadow-lg p-1 animate-in fade-in zoom-in-95 duration-150 origin-top-left outline-none ${dropdownClassName}`}
+          className={`absolute z-50 min-w-[190px] w-max max-w-[280px] bg-white rounded-xl border border-slate-200/90 shadow-lg p-1 animate-in fade-in zoom-in-95 duration-150 outline-none ${
+            openUpward ? "bottom-full mb-1.5 origin-bottom-left" : "top-full mt-1.5 origin-top-left"
+          } ${dropdownClassName}`}
         >
           {/* Gliding Highlight Pill */}
           <div

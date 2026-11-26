@@ -4,7 +4,7 @@ import React, { useState, useEffect } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { Sidebar } from "@/components/layout/sidebar";
-import { Navbar } from "@/components/layout/navbar";
+import { UserProfileMenu } from "@/components/layout/user-profile-menu";
 import {
   Video,
   ShieldCheck,
@@ -35,6 +35,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { GlideSelect } from "@/components/ui/glide-select";
+import { TablePagination } from "@/components/ui/table-pagination";
 
 interface Personnel {
   id: string;
@@ -54,199 +55,16 @@ interface Personnel {
 export default function UsersPage() {
   const router = useRouter();
 
-  // 4 KPI Stat Counters matching mockup
+  // 4 KPI Stat Counters (dari backend database)
   const [stats, setStats] = useState({
-    totalPersonnel: 14,
-    fieldOfficers: 8,
-    admins: 3,
-    verifiers: 3,
+    totalPersonnel: 0,
+    fieldOfficers: 0,
+    admins: 0,
+    verifiers: 0,
   });
 
-  // Personnel List Data
-  const [personnelList, setPersonnelList] = useState<Personnel[]>([
-    {
-      id: "usr-001",
-      full_name: "Budi Santoso, S.T.",
-      nip: "198205142006041002",
-      email: "budi.dishub@kotabogor.go.id",
-      role: "Admin Utama",
-      role_key: "admin",
-      placement: "Command Center Dishub",
-      status: "Aktif",
-      is_online: true,
-      last_active: "10 menit lalu",
-      avatar_bg: "bg-[#0f172a] text-white",
-    },
-    {
-      id: "usr-002",
-      full_name: "Hendra Santoso, A.Md.",
-      nip: "198903122011011005",
-      email: "hendra.cctv@kotabogor.go.id",
-      role: "Operator CCTV",
-      role_key: "operator",
-      placement: "Pos Empang & Simpang BTM",
-      status: "Aktif",
-      is_online: true,
-      last_active: "Hari ini, 08:30 WIB",
-      avatar_bg: "bg-[#2563eb] text-white",
-    },
-    {
-      id: "usr-003",
-      full_name: "Rahmat Hidayat",
-      nip: "199307222016021008",
-      email: "rahmat.ops@kotabogor.go.id",
-      role: "Verifikator Tiket",
-      role_key: "verifikator",
-      placement: "Unit Reaksi Cepat (URC)",
-      status: "Aktif",
-      is_online: true,
-      last_active: "Hari ini, 07:15 WIB",
-      avatar_bg: "bg-[#0d9488] text-white",
-    },
-    {
-      id: "usr-004",
-      full_name: "Siti Rahmawati, S.Tr.Tra",
-      nip: "199511042019032014",
-      email: "siti.rahma@kotabogor.go.id",
-      role: "Operator CCTV",
-      role_key: "operator",
-      placement: "Pos Suryakencana & Pasar Bogor",
-      status: "Aktif",
-      is_online: true,
-      last_active: "Kemarin, 16:45 WIB",
-      avatar_bg: "bg-[#7c3aed] text-white",
-    },
-    {
-      id: "usr-005",
-      full_name: "Dedi Kurniawan",
-      nip: "198701192009011003",
-      email: "dedi.teknis@kotabogor.go.id",
-      role: "Teknisi Lapangan",
-      role_key: "teknisi",
-      placement: "Bidang Lalu Lintas",
-      status: "Non-aktif",
-      is_online: false,
-      last_active: "3 hari yang lalu",
-      avatar_bg: "bg-[#64748b] text-white",
-    },
-    {
-      id: "usr-006",
-      full_name: "Ahmad Fauzi, A.Md.PKB",
-      nip: "199104082014021006",
-      email: "ahmad.fauzi@kotabogor.go.id",
-      role: "Verifikator Tiket",
-      role_key: "verifikator",
-      placement: "Terminal Baranangsiang",
-      status: "Aktif",
-      is_online: true,
-      last_active: "Hari ini, 09:12 WIB",
-      avatar_bg: "bg-[#0284c7] text-white",
-    },
-    {
-      id: "usr-007",
-      full_name: "Fajar Pratama, S.Si.",
-      nip: "199012052015031004",
-      email: "fajar.pratama@kotabogor.go.id",
-      role: "Admin Sistem",
-      role_key: "admin",
-      placement: "Pusat Data Dishub",
-      status: "Aktif",
-      is_online: true,
-      last_active: "5 menit lalu",
-      avatar_bg: "bg-[#4f46e5] text-white",
-    },
-    {
-      id: "usr-008",
-      full_name: "Tri Wahyuni, S.Kom.",
-      nip: "199406182018012003",
-      email: "tri.wahyuni@kotabogor.go.id",
-      role: "Admin Sistem",
-      role_key: "admin",
-      placement: "Pusat Data Dishub",
-      status: "Aktif",
-      is_online: false,
-      last_active: "Kemarin, 18:20 WIB",
-      avatar_bg: "bg-[#6366f1] text-white",
-    },
-    {
-      id: "usr-009",
-      full_name: "Agus Setiawan",
-      nip: "198808202010011007",
-      email: "agus.setiawan@kotabogor.go.id",
-      role: "Operator CCTV",
-      role_key: "operator",
-      placement: "Pos Balaikota Bogor",
-      status: "Aktif",
-      is_online: true,
-      last_active: "Hari ini, 08:45 WIB",
-      avatar_bg: "bg-[#0369a1] text-white",
-    },
-    {
-      id: "usr-010",
-      full_name: "Nurul Hidayati",
-      nip: "199602142020022005",
-      email: "nurul.hidayati@kotabogor.go.id",
-      role: "Verifikator Tiket",
-      role_key: "verifikator",
-      placement: "Pos Simpang BTM",
-      status: "Aktif",
-      is_online: true,
-      last_active: "Hari ini, 09:30 WIB",
-      avatar_bg: "bg-[#0f766e] text-white",
-    },
-    {
-      id: "usr-011",
-      full_name: "Eko Prasetyo",
-      nip: "199203112017011009",
-      email: "eko.prasetyo@kotabogor.go.id",
-      role: "Operator CCTV",
-      role_key: "operator",
-      placement: "Pos Jembatan Merah",
-      status: "Aktif",
-      is_online: true,
-      last_active: "Hari ini, 07:50 WIB",
-      avatar_bg: "bg-[#1e40af] text-white",
-    },
-    {
-      id: "usr-012",
-      full_name: "Bambang Wijaya",
-      nip: "198605092008031002",
-      email: "bambang.wijaya@kotabogor.go.id",
-      role: "Teknisi Lapangan",
-      role_key: "teknisi",
-      placement: "Bidang Rekayasa Lalu Lintas",
-      status: "Aktif",
-      is_online: true,
-      last_active: "Hari ini, 08:10 WIB",
-      avatar_bg: "bg-[#475569] text-white",
-    },
-    {
-      id: "usr-013",
-      full_name: "Dewi Anggraini, S.E.",
-      nip: "199310152019022008",
-      email: "dewi.anggraini@kotabogor.go.id",
-      role: "Operator CCTV",
-      role_key: "operator",
-      placement: "Command Center Dishub",
-      status: "Aktif",
-      is_online: false,
-      last_active: "Kemarin, 21:00 WIB",
-      avatar_bg: "bg-[#2563eb] text-white",
-    },
-    {
-      id: "usr-014",
-      full_name: "Rizky Ramadhan",
-      nip: "199708252021011004",
-      email: "rizky.ramadhan@kotabogor.go.id",
-      role: "Operator CCTV",
-      role_key: "operator",
-      placement: "Unit Reaksi Cepat (URC)",
-      status: "Aktif",
-      is_online: true,
-      last_active: "Hari ini, 08:00 WIB",
-      avatar_bg: "bg-[#1d4ed8] text-white",
-    },
-  ]);
+  // Personnel List Data (dari backend database)
+  const [personnelList, setPersonnelList] = useState<Personnel[]>([]);
 
   // Filters & Pagination (Revisi Item 7)
   const [searchQuery, setSearchQuery] = useState("");
@@ -294,7 +112,7 @@ export default function UsersPage() {
 
         if (resUsers.ok) {
           const usersJson = await resUsers.json();
-          if (Array.isArray(usersJson) && usersJson.length > 0) {
+          if (Array.isArray(usersJson)) {
             setPersonnelList(
               usersJson.map((u: any, idx: number) => ({
                 id: u.id,
@@ -605,16 +423,13 @@ export default function UsersPage() {
           KONTEN UTAMA: MANAJEMEN PENGGUNA
           ========================================================================= */}
       <main className="flex-1 flex flex-col min-w-0 overflow-y-auto">
-        {/* NAVBAR MODULAR (Profil & Logout konsisten) */}
-        <Navbar />
-
         {/* CONTAINER BODY */}
-        <div className="p-8 space-y-6 max-w-7xl">
-          {/* HEADER HALAMAN (Item 3: Di dalam halaman, konsisten, tanpa emoji) */}
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="p-8 space-y-6 max-w-7xl w-full mx-auto">
+          {/* BARIS HEADER: JUDUL + SUBJUDUL DI KIRI, PROFILE DI KANAN */}
+          <div className="flex items-start justify-between gap-4">
             <div>
-              <div className="flex items-center gap-2.5">
-                <h1 className="text-2xl md:text-3xl font-semibold text-slate-900 tracking-tight">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h1 className="text-2xl font-semibold text-slate-900 tracking-tight leading-tight">
                   Manajemen Pengguna
                 </h1>
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
@@ -625,26 +440,28 @@ export default function UsersPage() {
                 Kelola akun akses staf Dishub Kota Bogor, operator lapangan, dan pembagian wewenang sistem pemantauan SILOTER.
               </p>
             </div>
+            <UserProfileMenu />
+          </div>
 
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={handleExportData}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-              >
-                <Download className="w-4 h-4 text-slate-500" />
-                <span>Ekspor Data</span>
-              </button>
+          {/* BARIS TOMBOL AKSI */}
+          <div className="flex items-center justify-end gap-3">
+            <button
+              type="button"
+              onClick={handleExportData}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+            >
+              <Download className="w-4 h-4 text-slate-500" />
+              <span>Ekspor Data</span>
+            </button>
 
-              <button
-                type="button"
-                onClick={handleOpenAdd}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-              >
-                <UserPlus className="w-4 h-4" />
-                <span>Tambah Pengguna</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={handleOpenAdd}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+            >
+              <UserPlus className="w-4 h-4" />
+              <span>Tambah Pengguna</span>
+            </button>
           </div>
           {/* =====================================================================
               4 KPI STATS CARDS (MATCHING COMMAND CENTER HARMONY)
@@ -925,82 +742,15 @@ export default function UsersPage() {
               </table>
             </div>
 
-            {/* Pagination Footer (Revisi Item 7) */}
-            <div className="py-4 px-6 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
-              <div className="flex items-center gap-4">
-                <p>
-                  Menampilkan{" "}
-                  <span className="font-semibold text-slate-800">
-                    {filteredPersonnel.length === 0 ? 0 : startIndex + 1} –{" "}
-                    {Math.min(startIndex + pageSize, filteredPersonnel.length)}
-                  </span>{" "}
-                  dari{" "}
-                  <span className="font-semibold text-slate-800">
-                    {filteredPersonnel.length}
-                  </span>{" "}
-                  personel terdaftar
-                </p>
-
-                <div className="flex items-center gap-2 text-xs text-slate-500">
-                  <span>Tampilkan:</span>
-                  <GlideSelect
-                    value={String(pageSize)}
-                    onChange={(val) => {
-                      setPageSize(Number(val));
-                      setCurrentPage(1);
-                    }}
-                    options={[
-                      { value: "5", label: "5" },
-                      { value: "10", label: "10" },
-                      { value: "25", label: "25" },
-                      { value: "50", label: "50" },
-                    ]}
-                    size="sm"
-                  />
-                  <span>per halaman</span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={currentPage <= 1}
-                  onClick={() => setCurrentPage((p) => Math.max(p - 1, 1))}
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                >
-                  Sebelumnya
-                </button>
-
-                {Array.from({ length: totalPages }).map((_, idx) => {
-                  const pageNum = idx + 1;
-                  return (
-                    <button
-                      key={pageNum}
-                      type="button"
-                      onClick={() => setCurrentPage(pageNum)}
-                      className={`w-7 h-7 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                        currentPage === pageNum
-                          ? "bg-blue-600 text-white shadow-xs"
-                          : "text-slate-600 hover:bg-slate-100 border border-slate-200"
-                      }`}
-                    >
-                      {pageNum}
-                    </button>
-                  );
-                })}
-
-                <button
-                  type="button"
-                  disabled={currentPage >= totalPages || totalPages === 0}
-                  onClick={() =>
-                    setCurrentPage((p) => Math.min(p + 1, totalPages))
-                  }
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                >
-                  Selanjutnya
-                </button>
-              </div>
-            </div>
+            {/* Unified Pagination Footer */}
+            <TablePagination
+              totalItems={filteredPersonnel.length}
+              currentPage={currentPage}
+              pageSize={pageSize}
+              onPageChange={(page) => setCurrentPage(page)}
+              onPageSizeChange={(size) => setPageSize(size)}
+              itemLabel="personel terdaftar"
+            />
           </div>
         </div>
       </main>

@@ -399,9 +399,25 @@ class CaptureLoggerService:
             logger.info(f"Offline mode: event {task.event_id} cached in local memory.")
             return
 
+        # Resolve real camera_configs.id from Supabase to satisfy Foreign Key constraint
+        real_camera_id = task.camera_uuid
+        try:
+            cam_res = (
+                supabase.table("camera_configs")
+                .select("id")
+                .eq("camera_code", task.camera_code.strip().lower())
+                .limit(1)
+                .execute()
+            )
+            if cam_res.data and len(cam_res.data) > 0:
+                real_camera_id = cam_res.data[0]["id"]
+                self._camera_uuid_cache[task.camera_code.strip().lower()] = real_camera_id
+        except Exception as e:
+            logger.warning(f"Could not resolve camera_configs.id for '{task.camera_code}': {e}")
+
         db_payload = {
             "id": task.event_id,
-            "camera_id": task.camera_uuid,
+            "camera_id": real_camera_id,
             "vehicle_track_id": task.vehicle_track_id,
             "detected_at": task.timestamp.isoformat(),
             "duration_seconds": task.duration_seconds,

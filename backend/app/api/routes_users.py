@@ -267,23 +267,128 @@ _personnel_store: List[Dict[str, Any]] = [dict(p) for p in DEFAULT_PERSONNEL]
 
 
 # ==============================================================================
+# SUPABASE LIVE INTEGRATION HELPERS
+# ==============================================================================
+
+ROLE_KEY_MAP = {
+    "Admin Utama": "admin",
+    "Admin Sistem": "admin",
+    "Operator CCTV": "operator",
+    "Verifikator Tiket": "verifikator",
+    "Teknisi Lapangan": "teknisi",
+}
+
+ROLE_LABEL_FROM_KEY = {
+    "admin": "Admin Utama",
+    "operator": "Operator CCTV",
+    "verifikator": "Verifikator Tiket",
+    "teknisi": "Teknisi Lapangan",
+}
+
+
+def _format_last_active(ts_val: Any) -> str:
+    if not ts_val:
+        return "Belum pernah login"
+    try:
+        from datetime import timedelta
+        if isinstance(ts_val, datetime):
+            dt = ts_val
+        else:
+            dt = datetime.fromisoformat(str(ts_val).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        wib = dt.astimezone(timezone(timedelta(hours=7)))
+        return wib.strftime("%d %b %Y, %H:%M WIB")
+    except Exception:
+        return str(ts_val)
+
+
+def _fetch_supabase_personnel() -> Optional[List[Dict[str, Any]]]:
+    """
+    Fetches real personnel from Supabase Auth (admin.list_users) + public.users_profile.
+    Returns None if Supabase is offline/unavailable so offline tests fall back gracefully.
+    """
+    supabase = get_supabase_client()
+    if not supabase:
+        return None
+
+    try:
+        # 1. Read public.users_profile
+        profiles_map: Dict[str, Dict[str, Any]] = {}
+        try:
+            prof_res = supabase.table("users_profile").select("*").execute()
+            if prof_res.data:
+                for p in prof_res.data:
+                    profiles_map[str(p["id"])] = p
+        except Exception as pe:
+            logger.warning(f"Could not query users_profile: {pe}")
+
+        # 2. Read auth.users via Admin API
+        auth_res = supabase.auth.admin.list_users()
+        if hasattr(auth_res, "users"):
+            user_list = auth_res.users
+        elif isinstance(auth_res, list):
+            user_list = auth_res
+        else:
+            user_list = getattr(auth_res, "data", []) or []
+
+        personnel: List[Dict[str, Any]] = []
+        for u in user_list:
+            uid = str(getattr(u, "id", None) or (u.get("id") if isinstance(u, dict) else ""))
+            if not uid:
+                continue
+            email = getattr(u, "email", None) or (u.get("email") if isinstance(u, dict) else "") or ""
+            meta = getattr(u, "user_metadata", None) or (u.get("user_metadata") if isinstance(u, dict) else {}) or {}
+            last_sign_in = getattr(u, "last_sign_in_at", None) or (u.get("last_sign_in_at") if isinstance(u, dict) else None)
+            created_at = getattr(u, "created_at", None) or (u.get("created_at") if isinstance(u, dict) else None)
+
+            prof = profiles_map.get(uid, {})
+            db_role = prof.get("role") or meta.get("role") or "operator"
+            role_key = meta.get("role_key") or db_role
+            role_label = meta.get("role_label") or ROLE_LABEL_FROM_KEY.get(role_key, "Operator CCTV")
+            full_name = prof.get("full_name") or meta.get("full_name") or email.split("@")[0]
+            status_val = meta.get("status") or "Aktif"
+            preferred_cam = prof.get("preferred_camera") or "empang"
+            default_placement = "Command Center Dishub" if role_key == "admin" else f"Pos {preferred_cam.title()}"
+
+            personnel.append({
+                "id": uid,
+                "full_name": full_name,
+                "nip": meta.get("nip") or "-",
+                "email": email,
+                "role": role_label,
+                "role_key": role_key,
+                "placement": meta.get("placement") or default_placement,
+                "status": status_val,
+                "is_online": bool(status_val == "Aktif" and last_sign_in),
+                "last_active": _format_last_active(last_sign_in),
+                "phone": meta.get("phone") or "",
+                "created_at": str(created_at) if created_at else None,
+            })
+
+        return personnel
+    except Exception as e:
+        logger.warning(f"Supabase auth.admin.list_users failed ({e}). Falling back to local store.")
+        return None
+
+
+# ==============================================================================
 # ENDPOINTS
 # ==============================================================================
 
 @router.get("/stats", response_model=UserStatsResponse)
 def get_user_stats() -> UserStatsResponse:
     """
-    Returns aggregated KPI counts matching media_1794443330909_34870ca0.png:
-    - Total Personel: 14 (Terdaftar di sistem)
-    - Petugas Lapangan: 8 (Online)
-    - Admin Sistem: 3 (Hak akses root & config)
-    - Verifikator Ngetem: 3 (Validasi tilang elektronik)
+    Returns aggregated KPI counts from real Supabase users (or local fallback when offline).
     """
-    total = len(_personnel_store)
-    field_officers = sum(1 for p in _personnel_store if "Operator" in p["role"] or "Teknisi" in p["role"])
-    admins = sum(1 for p in _personnel_store if "Admin" in p["role"])
-    verifiers = sum(1 for p in _personnel_store if "Verifikator" in p["role"])
-    active_now = sum(1 for p in _personnel_store if p.get("is_online", False))
+    live_users = _fetch_supabase_personnel()
+    source = live_users if live_users is not None else _personnel_store
+
+    total = len(source)
+    field_officers = sum(1 for p in source if "Operator" in p["role"] or "Teknisi" in p["role"])
+    admins = sum(1 for p in source if "Admin" in p["role"])
+    verifiers = sum(1 for p in source if "Verifikator" in p["role"])
+    active_now = sum(1 for p in source if p.get("is_online", False))
 
     return UserStatsResponse(
         total_personnel=total,
@@ -303,15 +408,17 @@ def get_users(
     offset: int = Query(0, ge=0),
 ) -> List[UserPersonnel]:
     """
-    Retrieves filtered and paginated list of Dishub personnel matching the mockup table.
+    Retrieves filtered and paginated list of Dishub personnel from Supabase (or local fallback).
     """
+    live_users = _fetch_supabase_personnel()
+    source = live_users if live_users is not None else _personnel_store
+
     results = []
     q_clean = query.strip().lower() if isinstance(query, str) and query else None
     role_clean = role.strip().lower() if isinstance(role, str) and role and role != "Semua Peran" else None
     status_clean = status_filter.strip().lower() if isinstance(status_filter, str) and status_filter and status_filter != "Semua Status" else None
 
-    for p in _personnel_store:
-        # Search filter
+    for p in source:
         if q_clean:
             match_name = q_clean in p["full_name"].lower()
             match_nip = q_clean in p["nip"].lower()
@@ -319,13 +426,11 @@ def get_users(
             if not (match_name or match_nip or match_email):
                 continue
 
-        # Role filter
         if role_clean:
             p_role = p["role"].lower()
             if role_clean not in p_role and role_clean != p.get("role_key", "").lower():
                 continue
 
-        # Status filter
         if status_clean:
             if p["status"].lower() != status_clean:
                 continue
@@ -337,12 +442,107 @@ def get_users(
     return results[_offset : _offset + _limit]
 
 
+@router.get("/paginated")
+def get_users_paginated(
+    query: Optional[str] = None,
+    role: Optional[str] = None,
+    status_filter: Optional[str] = Query(None, alias="status"),
+    limit: int = 10,
+    offset: int = 0,
+) -> Dict[str, Any]:
+    """
+    Server-side paginated endpoint returning {items, total, limit, offset}.
+    """
+    all_users = get_users(
+        query=query,
+        role=role,
+        status_filter=status_filter,
+        limit=1000,
+        offset=0,
+    )
+    return {
+        "items": all_users[offset : offset + limit],
+        "total": len(all_users),
+        "limit": limit,
+        "offset": offset,
+    }
+
+
 @router.post("", response_model=UserPersonnel, status_code=status.HTTP_201_CREATED)
 def create_user(payload: UserCreatePayload) -> UserPersonnel:
     """
-    Adds a new personnel to the roster.
+    Adds a new personnel to Supabase Auth + users_profile (or local store when offline).
     """
-    # Check duplicate NIP or email
+    role_key = ROLE_KEY_MAP.get(payload.role, "operator")
+    db_role = "admin" if role_key == "admin" else "operator"
+
+    supabase = get_supabase_client()
+    live_users = _fetch_supabase_personnel()
+
+    if supabase and live_users is not None:
+        for existing in live_users:
+            if existing["nip"] != "-" and existing["nip"] == payload.nip.strip():
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Pegawai dengan NIP {payload.nip} sudah terdaftar.",
+                )
+            if existing["email"].lower() == payload.email.strip().lower():
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Email {payload.email} sudah digunakan.",
+                )
+
+        try:
+            create_res = supabase.auth.admin.create_user({
+                "email": payload.email.strip().lower(),
+                "password": "SiloterDishub2026!",
+                "email_confirm": True,
+                "user_metadata": {
+                    "full_name": payload.full_name.strip(),
+                    "nip": payload.nip.strip(),
+                    "role": db_role,
+                    "role_key": role_key,
+                    "role_label": payload.role,
+                    "placement": payload.placement,
+                    "status": payload.status,
+                    "phone": payload.phone or "",
+                },
+            })
+            created_user = getattr(create_res, "user", None) or create_res
+            uid = str(getattr(created_user, "id", None) or (created_user.get("id") if isinstance(created_user, dict) else ""))
+
+            if uid:
+                supabase.table("users_profile").upsert({
+                    "id": uid,
+                    "full_name": payload.full_name.strip(),
+                    "role": db_role,
+                    "preferred_camera": "empang",
+                }).execute()
+
+                return UserPersonnel(
+                    id=uid,
+                    full_name=payload.full_name.strip(),
+                    nip=payload.nip.strip(),
+                    email=payload.email.strip().lower(),
+                    role=payload.role,
+                    role_key=role_key,
+                    placement=payload.placement,
+                    status=payload.status,
+                    is_online=False,
+                    last_active="Baru saja terdaftar",
+                    phone=payload.phone,
+                    created_at=datetime.now(timezone.utc).isoformat(),
+                )
+        except HTTPException:
+            raise
+        except Exception as e:
+            logger.error(f"Failed creating user in Supabase: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Gagal menyimpan personel ke Supabase: {e}",
+            )
+
+    # Offline fallback
     for existing in _personnel_store:
         if existing["nip"] == payload.nip.strip():
             raise HTTPException(
@@ -355,14 +555,6 @@ def create_user(payload: UserCreatePayload) -> UserPersonnel:
                 detail=f"Email {payload.email} sudah digunakan.",
             )
 
-    role_key_map = {
-        "Admin Utama": "admin",
-        "Admin Sistem": "admin",
-        "Operator CCTV": "operator",
-        "Verifikator Tiket": "verifikator",
-        "Teknisi Lapangan": "teknisi",
-    }
-
     new_id = f"usr-{len(_personnel_store) + 1:03d}"
     new_user = {
         "id": new_id,
@@ -370,7 +562,7 @@ def create_user(payload: UserCreatePayload) -> UserPersonnel:
         "nip": payload.nip.strip(),
         "email": payload.email.strip().lower(),
         "role": payload.role,
-        "role_key": role_key_map.get(payload.role, "operator"),
+        "role_key": role_key,
         "placement": payload.placement,
         "status": payload.status,
         "is_online": True if payload.status == "Aktif" else False,
@@ -387,8 +579,71 @@ def create_user(payload: UserCreatePayload) -> UserPersonnel:
 @router.patch("/{user_id}", response_model=UserPersonnel)
 def update_user(user_id: str, payload: UserUpdatePayload) -> UserPersonnel:
     """
-    Updates personnel details, role, placement, or status.
+    Updates personnel details in Supabase Auth + users_profile (or local store when offline).
     """
+    supabase = get_supabase_client()
+    live_users = _fetch_supabase_personnel()
+
+    if supabase and live_users is not None:
+        target = next((u for u in live_users if u["id"] == user_id), None)
+        if not target:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Personel dengan ID {user_id} tidak ditemukan.",
+            )
+
+        new_full_name = payload.full_name.strip() if payload.full_name is not None else target["full_name"]
+        new_nip = payload.nip.strip() if payload.nip is not None else target["nip"]
+        new_email = payload.email.strip().lower() if payload.email is not None else target["email"]
+        new_role_label = payload.role if payload.role is not None else target["role"]
+        new_role_key = ROLE_KEY_MAP.get(new_role_label, target.get("role_key", "operator"))
+        db_role = "admin" if new_role_key == "admin" else "operator"
+        new_placement = payload.placement if payload.placement is not None else target["placement"]
+        new_status = payload.status if payload.status is not None else target["status"]
+        new_phone = payload.phone if payload.phone is not None else (target.get("phone") or "")
+
+        try:
+            supabase.auth.admin.update_user_by_id(user_id, {
+                "email": new_email,
+                "user_metadata": {
+                    "full_name": new_full_name,
+                    "nip": new_nip,
+                    "role": db_role,
+                    "role_key": new_role_key,
+                    "role_label": new_role_label,
+                    "placement": new_placement,
+                    "status": new_status,
+                    "phone": new_phone,
+                },
+            })
+            supabase.table("users_profile").upsert({
+                "id": user_id,
+                "full_name": new_full_name,
+                "role": db_role,
+            }).execute()
+
+            return UserPersonnel(
+                id=user_id,
+                full_name=new_full_name,
+                nip=new_nip,
+                email=new_email,
+                role=new_role_label,
+                role_key=new_role_key,
+                placement=new_placement,
+                status=new_status,
+                is_online=bool(new_status == "Aktif"),
+                last_active="Baru saja diperbarui",
+                phone=new_phone,
+                created_at=target.get("created_at"),
+            )
+        except Exception as e:
+            logger.error(f"Failed updating user {user_id} in Supabase: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Gagal memperbarui data personel di Supabase: {e}",
+            )
+
+    # Offline fallback
     target = None
     for item in _personnel_store:
         if item["id"] == user_id:
@@ -409,14 +664,7 @@ def update_user(user_id: str, payload: UserUpdatePayload) -> UserPersonnel:
         target["email"] = payload.email.strip().lower()
     if payload.role is not None:
         target["role"] = payload.role
-        role_key_map = {
-            "Admin Utama": "admin",
-            "Admin Sistem": "admin",
-            "Operator CCTV": "operator",
-            "Verifikator Tiket": "verifikator",
-            "Teknisi Lapangan": "teknisi",
-        }
-        target["role_key"] = role_key_map.get(payload.role, "operator")
+        target["role_key"] = ROLE_KEY_MAP.get(payload.role, "operator")
     if payload.placement is not None:
         target["placement"] = payload.placement
     if payload.status is not None:
@@ -432,8 +680,28 @@ def update_user(user_id: str, payload: UserUpdatePayload) -> UserPersonnel:
 @router.delete("/{user_id}")
 def delete_user(user_id: str):
     """
-    Removes personnel from system.
+    Removes personnel from Supabase Auth (cascades to users_profile) or local store.
     """
+    supabase = get_supabase_client()
+    live_users = _fetch_supabase_personnel()
+
+    if supabase and live_users is not None:
+        target = next((u for u in live_users if u["id"] == user_id), None)
+        if not target:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Personel dengan ID {user_id} tidak ditemukan.",
+            )
+        try:
+            supabase.auth.admin.delete_user(user_id)
+            return {"status": "success", "message": f"Personel {user_id} berhasil dihapus."}
+        except Exception as e:
+            logger.error(f"Failed deleting user {user_id} from Supabase: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Gagal menghapus personel di Supabase: {e}",
+            )
+
     global _personnel_store
     existing = [p for p in _personnel_store if p["id"] == user_id]
     if not existing:

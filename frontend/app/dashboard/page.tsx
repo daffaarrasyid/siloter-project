@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Sidebar } from "@/components/layout/sidebar";
-import { Navbar } from "@/components/layout/navbar";
+import { UserProfileMenu } from "@/components/layout/user-profile-menu";
 import {
   Car,
   AlertTriangle,
@@ -44,7 +44,7 @@ interface ViolationEventItem {
 }
 
 const CAMERAS_LIST = [
-  { code: "empang", label: "CCTV 01 • Simpang BTM", fullName: "Jl. Djuanda - Empang", sub: "Bogor Selatan", dbName: "Jl. Djuanda - Empang" },
+  { code: "empang", label: "CCTV 01 • Empang", fullName: "Jl. Djuanda - Empang", sub: "Bogor Selatan", dbName: "Jl. Djuanda - Empang" },
   { code: "surken", label: "CCTV 02 • Suryakencana", fullName: "Jl. Djuanda - Suryakencana", sub: "Bogor Tengah", dbName: "Jl. Djuanda - Suryakencana" },
   { code: "balaikota", label: "CCTV 03 • Balaikota", fullName: "Jl. Djuanda - Balaikota", sub: "Bogor Tengah", dbName: "Jl. Djuanda - Balaikota" },
 ];
@@ -74,13 +74,6 @@ export default function DashboardPage() {
     periodLabel: "Hari Ini",
   });
 
-  // Filter status tabel: "Semua" | "Pending" | "Valid" | "Invalid"
-  const [filterStatus, setFilterStatus] = useState<"Semua" | "Pending" | "Valid" | "Invalid">("Semua");
-
-  // State paginasi tabel (Revisi Item 7)
-  const [currentPage, setCurrentPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(10);
-
   // State modal perbesar CCTV
   const [isFullscreenCctv, setIsFullscreenCctv] = useState<boolean>(false);
 
@@ -89,90 +82,31 @@ export default function DashboardPage() {
   const [activeInputPlateEvent, setActiveInputPlateEvent] = useState<ViolationEventItem | null>(null);
   const [manualPlateInput, setManualPlateInput] = useState<string>("");
 
-  // Daftar kejadian pelanggaran (Auto-Capture & Real-time feed)
-  const [events, setEvents] = useState<ViolationEventItem[]>([
-    {
-      id: "ev-142",
-      trackId: "TRK-0142",
-      plateNumber: "F 1934 AK",
-      isPlateManual: true,
-      cameraCode: "empang",
-      cameraName: "Jl. Djuanda - Empang",
-      dateWib: "13 Nov 2026",
-      timeWib: "10:42:15",
-      durationSeconds: 84,
-      thresholdSeconds: 60,
-      status: "Pending",
-      evidenceImage: "/placeholder-angkot.jpg",
-      severity: "critical",
-    },
-    {
-      id: "ev-145",
-      trackId: "TRK-0145",
-      plateNumber: "F 1422 BA",
-      isPlateManual: true,
-      cameraCode: "empang",
-      cameraName: "Jl. Djuanda - Empang",
-      dateWib: "13 Nov 2026",
-      timeWib: "10:38:02",
-      durationSeconds: 68,
-      thresholdSeconds: 60,
-      status: "Pending",
-      evidenceImage: "/placeholder-angkot.jpg",
-      severity: "warning",
-    },
-    {
-      id: "ev-148",
-      trackId: "TRK-0148",
-      plateNumber: "Belum Diinput",
-      isPlateManual: false,
-      cameraCode: "empang",
-      cameraName: "Jl. Djuanda - Empang",
-      dateWib: "13 Nov 2026",
-      timeWib: "10:31:18",
-      durationSeconds: 75,
-      thresholdSeconds: 60,
-      status: "Pending",
-      evidenceImage: "/placeholder-angkot.jpg",
-      severity: "warning",
-    },
-    {
-      id: "ev-091",
-      trackId: "TRK-0091",
-      plateNumber: "F 2201 CD",
-      isPlateManual: true,
-      cameraCode: "surken",
-      cameraName: "Jl. Djuanda - Suryakencana",
-      dateWib: "13 Nov 2026",
-      timeWib: "09:55:44",
-      durationSeconds: 61,
-      thresholdSeconds: 60,
-      status: "Invalid",
-      evidenceImage: "/placeholder-angkot.jpg",
-      severity: "warning",
-    },
-    {
-      id: "ev-201",
-      trackId: "TRK-0201",
-      plateNumber: "F 0887 HH",
-      isPlateManual: true,
-      cameraCode: "empang",
-      cameraName: "Jl. Djuanda - Empang",
-      dateWib: "13 Nov 2026",
-      timeWib: "09:41:30",
-      durationSeconds: 72,
-      thresholdSeconds: 60,
-      status: "Valid",
-      evidenceImage: "/placeholder-angkot.jpg",
-      severity: "warning",
-    },
-  ]);
+  // Daftar kejadian pelanggaran (Auto-Capture & Real-time feed dari backend)
+  const [events, setEvents] = useState<ViolationEventItem[]>([]);
 
   // Fungsi load events and stats dari backend API
   const loadBackendData = async () => {
     const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
-    // 1. Fetch Stats Real-time dengan filter periode dinamis
+    // 1. Fetch Camera Configs terlebih dahulu untuk threshold & nama kamera aktual
+    let camConfigMap: Record<string, any> = {};
+    try {
+      const camRes = await fetch(`${apiUrl}/api/cameras`);
+      if (camRes.ok) {
+        const camJson = await camRes.json();
+        if (Array.isArray(camJson)) {
+          camJson.forEach((c: any) => {
+            camConfigMap[c.camera_code] = c;
+          });
+          setCameraConfigs(camConfigMap);
+        }
+      }
+    } catch (e) {
+      console.warn("Backend camera configs offline:", e);
+    }
+
+    // 2. Fetch Stats Real-time dengan filter periode dinamis
     try {
       const statsRes = await fetch(`${apiUrl}/api/events/summary/stats?period=${statsPeriod}`);
       if (statsRes.ok) {
@@ -190,53 +124,40 @@ export default function DashboardPage() {
       console.warn("Backend stats offline:", e);
     }
 
-    // 2. Fetch Events List
+    // 3. Fetch Events List (termasuk saat kosong agar tidak menyisakan dummy data)
     try {
       const res = await fetch(`${apiUrl}/api/events?limit=50`);
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data) && data.length > 0) {
-          const mapped: ViolationEventItem[] = data.map((item: any, idx: number) => ({
-            id: item.id || `ev-${idx}`,
-            trackId: item.vehicle_track_id || `TRK-${String(idx + 100).padStart(4, "0")}`,
-            plateNumber: item.plate_number || (item.validation_status === "Valid" ? `F ${1900 + idx} AK` : "Belum Diinput"),
-            isPlateManual: Boolean(item.plate_number),
-            cameraCode: item.camera_code || "empang",
-            cameraName: item.camera_name || "Jl. Djuanda - Empang",
-            dateWib: item.detected_at
-              ? new Date(item.detected_at).toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" })
-              : "13 Nov 2026",
-            timeWib: item.detected_at
-              ? new Date(item.detected_at).toLocaleTimeString("id-ID", { hour12: false })
-              : "10:40:00",
-            durationSeconds: item.duration_seconds || 80,
-            thresholdSeconds: 60,
-            status: item.validation_status || "Pending",
-            evidenceImage: item.evidence_image_url || "/placeholder-angkot.jpg",
-            severity: (item.duration_seconds || 80) > 80 ? "critical" : "warning",
-          }));
+        if (Array.isArray(data)) {
+          const mapped: ViolationEventItem[] = data.map((item: any, idx: number) => {
+            const camCode = item.camera_code || "empang";
+            const camThresh = camConfigMap[camCode]?.threshold_seconds || 60;
+            return {
+              id: item.id || `ev-${idx}`,
+              trackId: item.vehicle_track_id || `TRK-${String(idx + 100).padStart(4, "0")}`,
+              plateNumber: item.plate_number || "Belum Diinput",
+              isPlateManual: Boolean(item.plate_number),
+              cameraCode: camCode,
+              cameraName: item.camera_name || camConfigMap[camCode]?.camera_name || "Jl. Djuanda - Empang",
+              dateWib: item.detected_at
+                ? new Date(item.detected_at).toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" })
+                : "-",
+              timeWib: item.detected_at
+                ? new Date(item.detected_at).toLocaleTimeString("id-ID", { hour12: false })
+                : "-",
+              durationSeconds: item.duration_seconds ?? 0,
+              thresholdSeconds: camThresh,
+              status: item.validation_status || "Pending",
+              evidenceImage: item.evidence_image_url || "/placeholder-angkot.jpg",
+              severity: (item.duration_seconds || 0) > camThresh + 20 ? "critical" : "warning",
+            };
+          });
           setEvents(mapped);
         }
       }
     } catch (err) {
-      console.warn("Backend events offline, using initial records:", err);
-    }
-
-    // 3. Fetch Camera Configs (ROI Status & Threshold)
-    try {
-      const camRes = await fetch(`${apiUrl}/api/cameras`);
-      if (camRes.ok) {
-        const camJson = await camRes.json();
-        if (Array.isArray(camJson)) {
-          const map: Record<string, any> = {};
-          camJson.forEach((c: any) => {
-            map[c.camera_code] = c;
-          });
-          setCameraConfigs(map);
-        }
-      }
-    } catch (e) {
-      console.warn("Backend camera configs offline:", e);
+      console.warn("Backend events offline:", err);
     }
   };
 
@@ -403,12 +324,6 @@ export default function DashboardPage() {
     setManualPlateInput("");
   };
 
-  // Filter daftar event tabel
-  const filteredEvents = events.filter((ev) => {
-    if (filterStatus === "Semua") return true;
-    return ev.status === filterStatus;
-  });
-
   const countPending = events.filter((e) => e.status === "Pending").length;
   const currentCameraObj = CAMERAS_LIST.find((c) => c.code === selectedCamera) || CAMERAS_LIST[0];
 
@@ -422,22 +337,23 @@ export default function DashboardPage() {
 
       {/* AREA KONTEN UTAMA */}
       <div className="flex-1 flex flex-col h-screen overflow-y-auto">
-        {/* NAVBAR MODULAR (Item 2: Profil & Logout konsisten, tanpa judul halaman) */}
-        <Navbar />
-
         {/* CONTAINER BODY DASHBOARD */}
-        <main className="p-8 space-y-6 max-w-7xl w-full mx-auto">
-          {/* JUDUL HALAMAN KONSISTEN DI DALAM HALAMAN (Item 3: Tanpa Emoji) */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <main className="p-8 space-y-5 max-w-7xl w-full mx-auto">
+          {/* BARIS HEADER: JUDUL + SUBJUDUL DI KIRI, PROFILE DI KANAN (sejajar margin sidebar) */}
+          <div className="flex items-start justify-between gap-4">
             <div>
-              <h1 className="text-2xl font-semibold text-slate-900 tracking-tight">
+              <h1 className="text-2xl font-semibold text-slate-900 tracking-tight leading-tight">
                 Pantau CCTV
               </h1>
               <p className="text-xs text-slate-500 mt-1 max-w-2xl">
                 Pusat kendali dan pengawasan spatio-temporal loitering angkutan umum Kota Bogor secara real-time.
               </p>
             </div>
+            <UserProfileMenu />
+          </div>
 
+          {/* BARIS SWITCHER CCTV */}
+          <div className="flex items-center justify-left">
             {/* TOGGLE PERGANTIAN CCTV BERSIH (Rubber Segment) */}
             <RubberSegment
               options={CAMERAS_LIST.map((cam) => ({
@@ -618,7 +534,7 @@ export default function DashboardPage() {
 
                         <div className="mt-2 pt-2 border-t border-slate-200/60 flex items-center justify-between text-[10px] text-slate-400 font-sans font-semibold">
                           <span>Waktu: {item.timeWib} WIB</span>
-                          <span>Ambang: 60s (+{item.durationSeconds - 60}s)</span>
+                          <span>Ambang: {item.thresholdSeconds}s (+{Math.max(0, item.durationSeconds - item.thresholdSeconds)}s)</span>
                         </div>
                       </div>
                     ))}
@@ -673,7 +589,7 @@ export default function DashboardPage() {
                   <span className="text-xs font-medium text-slate-500">Unit</span>
                 </div>
                 <span className="text-[11px] text-emerald-600 font-semibold mt-1 block">
-                  {statsPeriod === "today" ? "+12% vs kemarin" : stats.trendText}
+                  {stats.trendText}
                 </span>
                 <Car className="absolute -bottom-2 -right-2 w-20 h-20 text-blue-500/50 pointer-events-none" />
               </div>
@@ -727,211 +643,6 @@ export default function DashboardPage() {
                   Batas wajar: maks. 60 detik
                 </span>
                 <Timer className="absolute -bottom-2 -right-2 w-20 h-20 text-indigo-500/50 pointer-events-none" />
-              </div>
-            </div>
-          </div>
-
-          {/* ===================================================================
-              BARIS 3: TABEL RIWAYAT PELANGGARAN TERINTEGRASI (Item 9 & 10)
-              =================================================================== */}
-          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
-            <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-semibold text-slate-900">
-                  Riwayat Pelanggaran &amp; Log Audit
-                </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Daftar insiden henti melebihi batas waktu di bahu jalan pantau
-                </p>
-              </div>
-
-              {/* Filter Tabs (Rubber Segment) */}
-              <RubberSegment
-                options={[
-                  { value: "Semua", label: "Semua" },
-                  {
-                    value: "Pending",
-                    label: "Pending",
-                    badge: stats.pendingViolations > 0 ? stats.pendingViolations : undefined,
-                    badgeColor: "bg-amber-100 text-amber-700",
-                  },
-                  { value: "Valid", label: "Valid", badgeColor: "bg-red-100 text-red-700" },
-                  { value: "Invalid", label: "Invalid", badgeColor: "bg-slate-200 text-slate-600" },
-                ]}
-                value={filterStatus}
-                onChange={(st) => {
-                  setFilterStatus(st as "Semua" | "Pending" | "Valid" | "Invalid");
-                  setCurrentPage(1);
-                }}
-                size="sm"
-              />
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-100 bg-slate-50/70 text-xs font-semibold text-slate-600">
-                    <th className="py-3 px-6">Track ID</th>
-                    <th className="py-3 px-6">Nomor Plat</th>
-                    <th className="py-3 px-6">Lokasi</th>
-                    <th className="py-3 px-6">Tanggal dan Waktu</th>
-                    <th className="py-3 px-6">Durasi</th>
-                    <th className="py-3 px-6">Status</th>
-                    <th className="py-3 px-6 text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {filteredEvents
-                    .slice((currentPage - 1) * pageSize, currentPage * pageSize)
-                    .map((row) => (
-                    <tr key={row.id} className="hover:bg-slate-50/80 transition-colors">
-                      <td className="py-4 px-6 font-sans font-semibold font-semibold text-slate-800">
-                        {row.trackId}
-                      </td>
-                      <td className="py-4 px-6">
-                        <span className="font-sans font-semibold font-semibold text-slate-900 px-2 py-0.5 rounded bg-slate-100 border border-slate-200">
-                          {row.plateNumber}
-                        </span>
-                      </td>
-                      <td className="py-4 px-6 font-medium text-slate-700">
-                        {row.cameraName}
-                      </td>
-                      <td className="py-4 px-6 font-sans font-semibold text-slate-500 text-xs">
-                        {row.dateWib ? `${row.dateWib}, ` : ""}{row.timeWib} WIB
-                      </td>
-                      <td className="py-4 px-6 font-sans font-semibold font-semibold text-red-600">
-                        {row.durationSeconds} Detik
-                      </td>
-                      <td className="py-4 px-6">
-                        <span
-                          className={`inline-flex px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold ${
-                            row.status === "Valid"
-                              ? "bg-red-50 text-red-600 border border-red-200"
-                              : row.status === "Invalid"
-                              ? "bg-slate-100 text-slate-600 border border-slate-200"
-                              : "bg-amber-50 text-amber-600 border border-amber-200"
-                          }`}
-                        >
-                          {row.status}
-                        </span>
-                      </td>
-                      <td className="py-4 px-6 text-right">
-                        {row.status === "Pending" ? (
-                          <button
-                            type="button"
-                            onClick={() => setActiveVerifyEvent(row)}
-                            className="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs shadow-xs transition-colors cursor-pointer"
-                          >
-                            Verifikasi
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => router.push("/events")}
-                            className="p-1.5 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors cursor-pointer"
-                            title="Buka Halaman Verifikasi"
-                          >
-                            <ExternalLink className="w-4 h-4" />
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                  {filteredEvents.length === 0 && (
-                    <tr>
-                      <td colSpan={7} className="py-8 text-center text-slate-400 text-xs">
-                        Tidak ada data pelanggaran untuk filter saat ini.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-
-            {/* PAGINASI TABEL (Revisi Item 7) */}
-            <div className="py-3 px-6 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
-              <div className="flex items-center gap-4">
-                <p>
-                  Menampilkan{" "}
-                  <span className="font-semibold text-slate-800">
-                    {filteredEvents.length === 0
-                      ? 0
-                      : (currentPage - 1) * pageSize + 1}{" "}
-                    –{" "}
-                    {Math.min(currentPage * pageSize, filteredEvents.length)}
-                  </span>{" "}
-                  dari{" "}
-                  <span className="font-semibold text-slate-800">
-                    {filteredEvents.length}
-                  </span>{" "}
-                  kejadian
-                </p>
-
-                <div className="flex items-center gap-2 text-xs text-slate-500">
-                  <span>Tampilkan:</span>
-                  <GlideSelect
-                    value={String(pageSize)}
-                    onChange={(val) => {
-                      setPageSize(Number(val));
-                      setCurrentPage(1);
-                    }}
-                    options={[
-                      { value: "5", label: "5" },
-                      { value: "10", label: "10" },
-                      { value: "25", label: "25" },
-                      { value: "50", label: "50" },
-                    ]}
-                    size="sm"
-                  />
-                  <span>per halaman</span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={currentPage <= 1}
-                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                >
-                  Sebelumnya
-                </button>
-
-                {Array.from({
-                  length: Math.ceil(filteredEvents.length / pageSize) || 1,
-                }).map((_, idx) => {
-                  const pageNum = idx + 1;
-                  return (
-                    <button
-                      key={pageNum}
-                      type="button"
-                      onClick={() => setCurrentPage(pageNum)}
-                      className={`w-7 h-7 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                        currentPage === pageNum
-                          ? "bg-blue-600 text-white shadow-xs"
-                          : "text-slate-600 hover:bg-slate-100 border border-slate-200"
-                      }`}
-                    >
-                      {pageNum}
-                    </button>
-                  );
-                })}
-
-                <button
-                  type="button"
-                  disabled={
-                    currentPage >=
-                    (Math.ceil(filteredEvents.length / pageSize) || 1)
-                  }
-                  onClick={() =>
-                    setCurrentPage((p) =>
-                      Math.min(Math.ceil(filteredEvents.length / pageSize) || 1, p + 1)
-                    )
-                  }
-                  className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                >
-                  Selanjutnya
-                </button>
               </div>
             </div>
           </div>
