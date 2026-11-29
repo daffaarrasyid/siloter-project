@@ -46,12 +46,18 @@ EXECUTE FUNCTION update_updated_at_column();
 -- ==============================================================================
 CREATE TABLE IF NOT EXISTS public.users_profile (
     id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+    username TEXT UNIQUE,
+    email TEXT,
     full_name TEXT,
     role TEXT NOT NULL DEFAULT 'operator' CHECK (role IN ('operator', 'admin')),
     preferred_camera TEXT DEFAULT 'empang',
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Ensure columns exist on already-provisioned databases
+ALTER TABLE public.users_profile ADD COLUMN IF NOT EXISTS username TEXT UNIQUE;
+ALTER TABLE public.users_profile ADD COLUMN IF NOT EXISTS email TEXT;
 
 -- Trigger for users_profile updated_at
 DROP TRIGGER IF EXISTS trg_users_profile_updated_at ON public.users_profile;

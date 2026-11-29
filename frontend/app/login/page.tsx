@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { Eye, EyeOff, Loader2, HelpCircle } from "lucide-react";
@@ -18,6 +18,36 @@ export default function LoginPage() {
   const [logoError, setLogoError] = useState(false);
   const [showContactModal, setShowContactModal] = useState(false);
 
+  // Muat kembali nama pengguna yang tersimpan jika fitur "Ingat saya" diaktifkan sebelumnya
+  useEffect(() => {
+    const remembered = localStorage.getItem("siloter_remembered_user");
+    if (remembered) {
+      setIdentifier(remembered);
+      setRememberMe(true);
+    }
+  }, []);
+
+  const persistAuthSession = (authUser: Record<string, unknown>, rawIdentifier: string) => {
+    if (rememberMe) {
+      localStorage.setItem("siloter_remembered_user", rawIdentifier.trim());
+      localStorage.setItem("siloter_auth_user", JSON.stringify(authUser));
+      sessionStorage.removeItem("siloter_auth_user");
+    } else {
+      localStorage.removeItem("siloter_remembered_user");
+      localStorage.removeItem("siloter_auth_user");
+      sessionStorage.setItem("siloter_auth_user", JSON.stringify(authUser));
+    }
+  };
+
+  const buildInitials = (fullName: string) =>
+    fullName
+      .trim()
+      .split(/\s+/)
+      .map((w) => w[0] || "")
+      .join("")
+      .slice(0, 2)
+      .toUpperCase() || "AD";
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -31,21 +61,51 @@ export default function LoginPage() {
     }
 
     setIsLoading(true);
-    const emailToAuth = normalizeLoginIdentifier(identifier);
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+    let emailToAuth = normalizeLoginIdentifier(identifier);
+    let backendAccountExists: boolean | null = null;
+    let isOfflineBackend = false;
+
+    // 1. Cek eksistensi akun via backend agar pesan error bisa spesifik (username vs password)
+    try {
+      const resolveRes = await fetch(`${apiUrl}/api/auth/resolve-identifier`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ identifier: identifier.trim() }),
+      });
+      if (resolveRes.ok) {
+        const resolved = await resolveRes.json();
+        backendAccountExists = Boolean(resolved.exists);
+        isOfflineBackend = Boolean(resolved.offline_mode);
+
+        if (!resolved.exists) {
+          toast.error("Nama pengguna atau email tidak terdaftar.");
+          setIsLoading(false);
+          return;
+        }
+        if (resolved.email) {
+          emailToAuth = resolved.email;
+        }
+      }
+    } catch {
+      // Jika backend FastAPI belum menyala, lanjutkan langsung ke Supabase Auth
+      backendAccountExists = null;
+    }
 
     try {
-      // 1. Coba login ke Supabase Auth
+      // 2. Autentikasi ke Supabase Auth
       const { data, error } = await supabase.auth.signInWithPassword({
         email: emailToAuth,
         password: password,
       });
 
       if (error) {
-        // Fallback demo login jika koneksi Supabase belum aktif atau jaringan offline
+        // Fallback demo login jika Supabase Auth belum aktif / offline
         const cleanUser = identifier.trim().toLowerCase();
         if (
-          (cleanUser === "admin" && password === "Password123!") ||
-          (cleanUser === "operator" && password === "Password123!")
+          isOfflineBackend &&
+          ((cleanUser === "admin" && password === "Password123!") ||
+            (cleanUser === "operator" && password === "Password123!"))
         ) {
           const isAdmin = cleanUser === "admin";
           const authUser = {
@@ -54,7 +114,7 @@ export default function LoginPage() {
             initials: isAdmin ? "AD" : "PO",
             email: `${cleanUser}@siloter.bogor.go.id`,
           };
-          localStorage.setItem("siloter_auth_user", JSON.stringify(authUser));
+          persistAuthSession(authUser, identifier);
 
           toast.success(`Selamat datang, ${isAdmin ? "Administrator" : "Operator"} (Mode Siap-Pakai)`);
           setTimeout(() => {
@@ -64,21 +124,58 @@ export default function LoginPage() {
         }
 
         console.warn("Supabase Auth error:", error.message);
-        toast.error("Nama pengguna atau kata sandi tidak sesuai.");
+        if (backendAccountExists === true) {
+          toast.error("Kata sandi yang Anda masukkan salah.");
+        } else {
+          toast.error("Nama pengguna atau kata sandi tidak sesuai.");
+        }
         setIsLoading(false);
         return;
       }
 
       if (data?.user) {
-        const email = data.user.email || "";
-        const isAdmin = email.includes("admin") || !email.includes("operator");
+        const email = data.user.email || emailToAuth;
+        const meta = data.user.user_metadata || {};
+
+        // Ambil profil & role aktual dari tabel users_profile di Supabase
+        let dbFullName = meta.full_name || "";
+        let dbRole = meta.role || "";
+        let dbPreferredCam = "empang";
+
+        try {
+          const { data: prof } = await supabase
+            .from("users_profile")
+            .select("full_name, role, preferred_camera")
+            .eq("id", data.user.id)
+            .maybeSingle();
+
+          if (prof) {
+            dbFullName = prof.full_name || dbFullName;
+            dbRole = prof.role || dbRole;
+            dbPreferredCam = prof.preferred_camera || dbPreferredCam;
+          }
+        } catch {
+          // Gunakan metadata user jika query users_profile terkendala RLS
+        }
+
+        const isAdmin = dbRole === "admin" || (!dbRole && email.includes("admin"));
+        const resolvedName =
+          dbFullName ||
+          (isAdmin ? "Administrator Dishub Kota Bogor" : "Petugas Operator TMC Dishub");
+        const resolvedRoleLabel =
+          meta.role_label ||
+          (isAdmin ? "Admin Command Center • Dishub" : "Operator TMC • Dishub");
+
         const authUser = {
-          name: isAdmin ? "Administrator Dishub Kota Bogor" : "Petugas Operator TMC Dishub",
-          role: isAdmin ? "Admin Command Center • Dishub" : "Operator TMC • Dishub",
-          initials: isAdmin ? "AD" : "PO",
+          id: data.user.id,
+          name: resolvedName,
+          role: resolvedRoleLabel,
+          initials: buildInitials(resolvedName),
           email: email,
+          preferredCamera: dbPreferredCam,
         };
-        localStorage.setItem("siloter_auth_user", JSON.stringify(authUser));
+        persistAuthSession(authUser, identifier);
+        localStorage.setItem("siloter_selected_camera", dbPreferredCam);
 
         toast.success("Berhasil masuk. Mengalihkan ke Command Center...");
         setTimeout(() => {
@@ -100,7 +197,7 @@ export default function LoginPage() {
           initials: isAdmin ? "AD" : "PO",
           email: `${cleanUser}@siloter.bogor.go.id`,
         };
-        localStorage.setItem("siloter_auth_user", JSON.stringify(authUser));
+        persistAuthSession(authUser, identifier);
         toast.success(`Selamat datang, ${cleanUser.toUpperCase()}`);
         setTimeout(() => {
           router.push("/dashboard");

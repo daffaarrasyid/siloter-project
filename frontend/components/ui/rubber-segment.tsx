@@ -16,6 +16,7 @@ export interface RubberSegmentProps {
   onChange: (value: string) => void;
   className?: string;
   size?: "sm" | "md" | "lg";
+  variant?: "light" | "blue";
   disabled?: boolean;
   ariaLabel?: string;
 }
@@ -26,6 +27,7 @@ export function RubberSegment({
   onChange,
   className = "",
   size = "md",
+  variant = "light",
   disabled = false,
   ariaLabel = "Pilihan Segmen",
 }: RubberSegmentProps) {
@@ -140,7 +142,11 @@ export function RubberSegment({
     >
       {/* Elastic Rubber Thumb */}
       <div
-        className="absolute top-1 bottom-1 rounded-lg bg-white shadow-xs border border-slate-200/80 pointer-events-none transition-all ease-[cubic-bezier(0.34,1.56,0.64,1)] origin-center"
+        className={`absolute top-1 bottom-1 rounded-lg pointer-events-none transition-all ease-[cubic-bezier(0.34,1.56,0.64,1)] origin-center ${
+          variant === "blue"
+            ? "bg-blue-600 shadow-sm border border-blue-500/80"
+            : "bg-white shadow-xs border border-slate-200/80"
+        }`}
         style={{
           left: `${thumbStyle.left}px`,
           width: `${thumbStyle.width}px`,
@@ -171,8 +177,10 @@ export function RubberSegment({
             }}
             className={`relative z-10 inline-flex items-center justify-center font-semibold rounded-lg transition-colors duration-150 cursor-pointer outline-none ${itemPadding} ${
               isSelected
-                ? "text-slate-900"
-                : "text-slate-500 hover:text-slate-700"
+                ? variant === "blue"
+                  ? "text-white"
+                  : "text-slate-900"
+                : "text-slate-500 hover:text-slate-800"
             } ${disabled ? "opacity-50 cursor-not-allowed" : ""}`}
           >
             <div className="flex items-center gap-1.5">

@@ -388,13 +388,15 @@ def validate_violation_event(event_id: str, payload: ViolationEventValidateReque
     now_iso = datetime.now(timezone.utc).isoformat()
     validated_by_str = str(payload.validated_by) if payload.validated_by else None
 
-    # Sync in-memory record immediately (preserves plate_number, reason, notes during session)
+    # Sync in-memory record immediately (preserves plate_number, reason, notes, verifier_name during session)
     if str(ev_uuid) in capture_logger._events_by_id:
         rec = capture_logger._events_by_id[str(ev_uuid)]
         rec["validation_status"] = payload.validation_status.value
         rec["validated_at"] = now_iso
         if validated_by_str:
             rec["validated_by"] = validated_by_str
+        if payload.verifier_name is not None:
+            rec["verifier_name"] = payload.verifier_name
         if payload.plate_number is not None:
             rec["plate_number"] = payload.plate_number
         if payload.reason is not None:
@@ -408,6 +410,8 @@ def validate_violation_event(event_id: str, payload: ViolationEventValidateReque
             ev["validated_at"] = now_iso
             if validated_by_str:
                 ev["validated_by"] = validated_by_str
+            if payload.verifier_name is not None:
+                ev["verifier_name"] = payload.verifier_name
             if payload.plate_number is not None:
                 ev["plate_number"] = payload.plate_number
             if payload.reason is not None:
@@ -426,6 +430,8 @@ def validate_violation_event(event_id: str, payload: ViolationEventValidateReque
                 core_update["validated_by"] = validated_by_str
 
             extended_update = dict(core_update)
+            if payload.verifier_name:
+                extended_update["verifier_name"] = payload.verifier_name
             if payload.notes:
                 extended_update["notes"] = payload.notes
             if payload.plate_number:
@@ -521,7 +527,8 @@ def validate_violation_event(event_id: str, payload: ViolationEventValidateReque
 
 @router.get("/summary/stats", tags=["Events"])
 def get_verification_kpi_stats(
-    period: str = Query("today", description="Timeframe filter: today | week | month | all")
+    period: str = Query("today", description="Timeframe filter: today | week | month | all"),
+    camera_code: Optional[str] = Query(None, description="Optional camera filter: empang | surken | balaikota"),
 ):
     """
     Returns integrated real-time statistics for Dashboard (/dashboard) and Verification (/events)
@@ -563,17 +570,24 @@ def get_verification_kpi_stats(
 
     start_iso = start_utc_dt.isoformat() if start_utc_dt else None
 
+    cam_clean = (camera_code or "").strip().lower()
+    if cam_clean in ("", "all", "semua"):
+        cam_clean = ""
+
     # 1. Telemetry from active camera workers
     active_angkot_tracks = 0
     try:
         statuses = stream_manager.get_all_statuses()
-        for cam_info in statuses.values():
-            active_angkot_tracks += cam_info.get("detected_vehicles_count", 0)
+        for code_key, cam_info in statuses.items():
+            if not cam_clean or code_key == cam_clean:
+                active_angkot_tracks += cam_info.get("detected_vehicles_count", 0)
     except Exception:
         pass
 
     # 2. Local memory fallback events (for offline / test suite)
     local_events = capture_logger._local_event_logs
+    if cam_clean:
+        local_events = [e for e in local_events if (e.get("camera_code") or "").lower() == cam_clean]
     if start_utc_dt:
         def _is_in_period(ev):
             dt_str = ev.get("detected_at")
@@ -595,7 +609,7 @@ def get_verification_kpi_stats(
     # Real counts when Supabase is offline (no hardcoded fake baselines)
     valid_count = local_valid
     pending_count = local_pending
-    total_detected = active_angkot_tracks + len(filtered_local)
+    total_detected = len(filtered_local)
     avg_duration = sum(durations) / len(durations) if durations else 0.0
 
     # Compute average AI confidence from currently tracked vehicles if available
@@ -611,8 +625,24 @@ def get_verification_kpi_stats(
     supabase = get_supabase_client()
     if supabase:
         try:
+            target_camera_id = None
+            if cam_clean:
+                cam_res = (
+                    supabase.table("camera_configs")
+                    .select("id")
+                    .eq("camera_code", cam_clean)
+                    .limit(1)
+                    .execute()
+                )
+                if cam_res.data:
+                    target_camera_id = cam_res.data[0]["id"]
+                else:
+                    target_camera_id = "00000000-0000-0000-0000-000000000000"
+
             # Query Pending
             q_pending = supabase.table("violation_events").select("id, duration_seconds", count="exact").eq("validation_status", "Pending")
+            if target_camera_id:
+                q_pending = q_pending.eq("camera_id", target_camera_id)
             if start_iso:
                 q_pending = q_pending.gte("detected_at", start_iso)
             res_pending = q_pending.execute()
@@ -621,6 +651,8 @@ def get_verification_kpi_stats(
 
             # Query Valid
             q_valid = supabase.table("violation_events").select("id, duration_seconds", count="exact").eq("validation_status", "Valid")
+            if target_camera_id:
+                q_valid = q_valid.eq("camera_id", target_camera_id)
             if start_iso:
                 q_valid = q_valid.gte("detected_at", start_iso)
             res_valid = q_valid.execute()
@@ -629,6 +661,8 @@ def get_verification_kpi_stats(
 
             # Query All for period
             q_all = supabase.table("violation_events").select("id, duration_seconds", count="exact")
+            if target_camera_id:
+                q_all = q_all.eq("camera_id", target_camera_id)
             if start_iso:
                 q_all = q_all.gte("detected_at", start_iso)
             res_all = q_all.execute()
@@ -640,8 +674,8 @@ def get_verification_kpi_stats(
                 if all_durs:
                     avg_duration = sum(all_durs) / len(all_durs)
 
-            # Real count without hardcoded baseline
-            total_detected = period_total_violations + active_angkot_tracks
+            # Real count without hardcoded baseline (only recorded loitering violations)
+            total_detected = period_total_violations
 
             # Real trend comparison vs yesterday for 'today' period
             if period_clean == "today" and start_utc_dt is not None:
@@ -652,6 +686,8 @@ def get_verification_kpi_stats(
                     .gte("detected_at", yesterday_start_iso)
                     .lt("detected_at", start_iso)
                 )
+                if target_camera_id:
+                    q_yesterday = q_yesterday.eq("camera_id", target_camera_id)
                 res_yesterday = q_yesterday.execute()
                 yesterday_count = res_yesterday.count if res_yesterday.count is not None else len(res_yesterday.data or [])
                 if yesterday_count > 0:

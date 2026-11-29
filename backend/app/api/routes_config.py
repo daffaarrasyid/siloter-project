@@ -84,18 +84,33 @@ def update_camera_configuration(camera_code: str, payload: CameraConfigUpdate):
             detail=f"Camera code '{camera_code}' not found. Supported: {valid_codes}",
         )
 
-    # Tentukan flag is_configured secara presisi:
-    # Jika roi_polygon kosong atau < 3 titik, is_configured wajib False
-    effective_is_configured = (
-        payload.is_configured
-        if payload.is_configured is not None
-        else (bool(payload.roi_polygon) and len(payload.roi_polygon) >= 3)
-    )
+    worker = stream_manager.get_worker(code)
+    if not worker:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Camera worker for '{code}' is not initialized.",
+        )
+
+    def _has_valid_roi(raw_roi: Any) -> bool:
+        if not raw_roi or not isinstance(raw_roi, list):
+            return False
+        first = raw_roi[0]
+        if isinstance(first, (list, tuple)) and len(first) > 0 and isinstance(first[0], (list, tuple)):
+            return any(isinstance(p, list) and len(p) >= 3 for p in raw_roi)
+        return len(raw_roi) >= 3
+
+    # Tentukan flag is_configured secara presisi tanpa menimpa ROI saat hanya mengubah threshold
+    if payload.is_configured is not None:
+        effective_is_configured = payload.is_configured
+    elif payload.roi_polygon is not None:
+        effective_is_configured = _has_valid_roi(payload.roi_polygon)
+    else:
+        effective_is_configured = worker.is_configured
 
     # 1. Update live worker in memory on-the-fly
     stream_manager.update_camera_config(
         camera_code=code,
-        roi_polygon=payload.roi_polygon if payload.roi_polygon is not None else [],
+        roi_polygon=payload.roi_polygon,
         threshold_seconds=payload.threshold_seconds,
         stream_url=payload.stream_url,
         is_configured=effective_is_configured,
@@ -106,13 +121,6 @@ def update_camera_configuration(camera_code: str, payload: CameraConfigUpdate):
         loitering_engine.reset_camera_state(code)
     except Exception as e:
         logger.warning(f"Could not reset loitering engine state for '{code}': {e}")
-
-    worker = stream_manager.get_worker(code)
-    if not worker:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Camera worker for '{code}' is not initialized.",
-        )
 
     # 2. Persist to Supabase if configured
     supabase = get_supabase_client()

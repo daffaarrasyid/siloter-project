@@ -53,7 +53,9 @@ export function UserProfileMenu({
       .toUpperCase() || "AD";
 
   useEffect(() => {
-    const saved = localStorage.getItem("siloter_auth_user");
+    const saved =
+      localStorage.getItem("siloter_auth_user") ||
+      sessionStorage.getItem("siloter_auth_user");
     if (saved) {
       try {
         const u = JSON.parse(saved);
@@ -150,9 +152,11 @@ export function UserProfileMenu({
     };
 
     try {
-      const saved = localStorage.getItem("siloter_auth_user");
+      const useLocal = Boolean(localStorage.getItem("siloter_auth_user"));
+      const storage = useLocal ? localStorage : sessionStorage;
+      const saved = storage.getItem("siloter_auth_user");
       const prevObj = saved ? JSON.parse(saved) : {};
-      localStorage.setItem(
+      storage.setItem(
         "siloter_auth_user",
         JSON.stringify({
           ...prevObj,
@@ -195,6 +199,7 @@ export function UserProfileMenu({
       await supabase.auth.signOut();
     } catch {}
     localStorage.removeItem("siloter_auth_user");
+    sessionStorage.removeItem("siloter_auth_user");
     setIsLogoutModalOpen(false);
     toast.success("Berhasil keluar dari sesi Dishub.");
     router.push("/login");
@@ -202,26 +207,29 @@ export function UserProfileMenu({
 
   return (
     <>
-      <div className="relative shrink-0 select-none font-sans" ref={dropdownRef}>
+      <div
+        className="fixed top-4 right-4 sm:top-6 sm:right-8 z-40 select-none font-sans print:hidden"
+        ref={dropdownRef}
+      >
         <button
           type="button"
           onClick={() => setIsDropdownOpen((prev) => !prev)}
-          className="flex items-center gap-3 px-3 py-1.5 rounded-2xl bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-xs hover:shadow-md hover:border-slate-300/90 transition-all cursor-pointer"
+          className="flex items-center gap-2.5 p-1.5 sm:pl-2 sm:pr-3.5 sm:py-1.5 rounded-full bg-gradient-to-r from-blue-600 via-blue-600 to-blue-700 text-white border border-blue-400/30 shadow-[0_8px_24px_-4px_rgba(37,99,235,0.45)] hover:shadow-[0_12px_28px_-4px_rgba(37,99,235,0.6)] hover:brightness-105 active:scale-[0.98] transition-all cursor-pointer"
         >
-          <div className="w-9 h-9 rounded-full bg-slate-900 text-white flex items-center justify-center font-semibold text-xs ring-2 ring-slate-100 shadow-2xs shrink-0">
+          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white text-blue-600 flex items-center justify-center font-semibold text-xs shadow-xs shrink-0">
             {profile.initials}
           </div>
           <div className="text-left hidden sm:block">
-            <p className="text-xs font-semibold text-slate-900 leading-none">
+            <p className="text-xs font-semibold text-white leading-none">
               {profile.name}
             </p>
-            <p className="text-[10.5px] text-slate-500 font-normal mt-1 leading-none">
+            <p className="text-[10.5px] text-blue-100/90 font-normal mt-1 leading-none">
               {profile.role}
             </p>
           </div>
           <ChevronDown
-            className={`w-4 h-4 text-slate-400 transition-transform duration-200 ${
-              isDropdownOpen ? "rotate-180 text-slate-700" : ""
+            className={`w-4 h-4 text-white/80 transition-transform duration-200 mr-1 sm:mr-0 ${
+              isDropdownOpen ? "rotate-180 text-white" : ""
             }`}
           />
         </button>

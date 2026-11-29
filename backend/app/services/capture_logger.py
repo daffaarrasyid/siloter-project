@@ -94,6 +94,9 @@ class CaptureLoggerService:
         self._events_by_id: Dict[str, Dict[str, Any]] = {}
         # Cache camera UUIDs: camera_code -> UUID string
         self._camera_uuid_cache: Dict[str, str] = {}
+        # Anti-duplication lock: (camera_code, track_id) -> (monotonic_ts, event_record)
+        self._recent_track_captures: Dict[Tuple[str, str], Tuple[float, Dict[str, Any]]] = {}
+        self._track_dedup_seconds: float = 120.0
         self._lock = threading.Lock()
 
         # Thread pool for lightweight async DB updates (e.g. heartbeat durations)
@@ -539,6 +542,28 @@ class CaptureLoggerService:
         5. If sync=True, waits for background worker to complete before returning.
         """
         now = datetime.now(timezone.utc)
+        now_mono = time.monotonic()
+        dedup_key = (camera_code.strip().lower(), str(vehicle_state.track_id).strip())
+
+        with self._lock:
+            expired_keys = [
+                k for k, (ts, _) in self._recent_track_captures.items()
+                if (now_mono - ts) > self._track_dedup_seconds
+            ]
+            for ek in expired_keys:
+                self._recent_track_captures.pop(ek, None)
+
+            existing_entry = self._recent_track_captures.get(dedup_key)
+            if existing_entry and (now_mono - existing_entry[0]) <= self._track_dedup_seconds:
+                existing_record = existing_entry[1]
+                vehicle_state.is_captured = True
+                vehicle_state.event_id = existing_record["id"]
+                logger.info(
+                    f"Duplicate violation suppressed for {vehicle_state.track_id} on '{camera_code}' "
+                    f"(already captured as {existing_record['id']})."
+                )
+                return existing_record
+
         event_id = str(uuid.uuid4())
         camera_uuid = self.get_or_create_camera_uuid(camera_code)
         session_type = determine_session_type(now)
@@ -575,6 +600,7 @@ class CaptureLoggerService:
         with self._lock:
             self._events_by_id[event_id] = event_record
             self._local_event_logs.append(event_record)
+            self._recent_track_captures[dedup_key] = (now_mono, event_record)
 
         # 3. Instant WebSocket Alert Broadcast (< 5ms latency, NFR-03)
         # Alerts are dispatched immediately without waiting for evidence image upload!

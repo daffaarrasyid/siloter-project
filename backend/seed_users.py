@@ -85,12 +85,14 @@ def seed_users():
             if user_id:
                 profile_data = {
                     "id": str(user_id),
+                    "username": username,
+                    "email": email,
                     "full_name": full_name,
                     "role": role,
                     "preferred_camera": user_info.get("preferred_camera", "empang"),
                 }
                 res_profile = supabase.table("users_profile").upsert(profile_data).execute()
-                print(f"  -> Profile updated in public.users_profile for {full_name}")
+                print(f"  -> Profile updated in public.users_profile for {full_name} ({username})")
 
         except Exception as e:
             print(f"  -> [WARNING/ERROR] Error creating user {email}: {e}")

@@ -1,6 +1,6 @@
 from datetime import datetime
 from enum import Enum
-from typing import List, Optional
+from typing import Any, List, Optional
 from uuid import UUID
 from pydantic import BaseModel, Field, field_validator
 
@@ -37,15 +37,42 @@ class CameraStatus(str, Enum):
 # CAMERA & ROI SCHEMAS
 # ==============================================================================
 
+def _validate_single_polygon(poly: Any, poly_label: str = "ROI polygon") -> List[List[float]]:
+    if not isinstance(poly, (list, tuple)) or len(poly) < 3:
+        raise ValueError(f"{poly_label} must contain at least 3 vertices to form an enclosed area.")
+    cleaned: List[List[float]] = []
+    for idx, vertex in enumerate(poly):
+        if not isinstance(vertex, (list, tuple)) or len(vertex) != 2:
+            raise ValueError(f"{poly_label} vertex at index {idx} must be a 2D coordinate [x, y], got {vertex}.")
+        x, y = float(vertex[0]), float(vertex[1])
+        if not (0.0 <= x <= 1.0 and 0.0 <= y <= 1.0):
+            raise ValueError(
+                f"{poly_label} vertex at index {idx} ({x}, {y}) is out of normalized bounds [0.0, 1.0]."
+            )
+        cleaned.append([x, y])
+    return cleaned
+
+
+def _validate_roi_payload(raw_roi: Any) -> List[Any]:
+    if not raw_roi:
+        return []
+    if not isinstance(raw_roi, list):
+        raise ValueError("roi_polygon must be a list of vertices or a list of polygons.")
+    first = raw_roi[0]
+    if isinstance(first, (list, tuple)) and len(first) > 0 and isinstance(first[0], (list, tuple)):
+        return [_validate_single_polygon(poly, f"Polygon #{i + 1}") for i, poly in enumerate(raw_roi)]
+    return _validate_single_polygon(raw_roi, "ROI polygon")
+
+
 class CameraConfigBase(BaseModel):
     camera_code: CameraCode = Field(..., description="Unique camera identifier ('empang', 'surken', 'balaikota')")
     camera_name: str = Field(..., description="Display name of the CCTV location")
     stream_url: Optional[str] = Field(None, description="BSW HLS stream URL (.m3u8)")
     resolution_width: int = Field(1920, ge=100, le=4096, description="Source frame width in pixels")
     resolution_height: int = Field(1080, ge=100, le=4096, description="Source frame height in pixels")
-    roi_polygon: List[List[float]] = Field(
+    roi_polygon: List[Any] = Field(
         default_factory=list,
-        description="Normalized polygon vertices [[x1, y1], [x2, y2], ...] scaled 0.0 to 1.0",
+        description="Normalized polygon vertices [[x, y], ...] or multi-polygon [[[x, y], ...], ...]",
     )
     threshold_seconds: int = Field(
         default=60,
@@ -57,27 +84,8 @@ class CameraConfigBase(BaseModel):
 
     @field_validator("roi_polygon")
     @classmethod
-    def validate_roi_coordinates(cls, vertices: List[List[float]]) -> List[List[float]]:
-        """
-        Validates normalized polygon coordinates.
-        Vertices can be empty during initial onboarding before ROI is drawn.
-        When non-empty, must contain >= 3 vertices, each with [x, y] in [0.0, 1.0].
-        """
-        if not vertices:
-            return vertices
-
-        if len(vertices) < 3:
-            raise ValueError("ROI polygon must contain at least 3 vertices to form an enclosed area.")
-
-        for idx, vertex in enumerate(vertices):
-            if len(vertex) != 2:
-                raise ValueError(f"Vertex at index {idx} must be a 2D coordinate [x, y], got {vertex}.")
-            x, y = vertex
-            if not (0.0 <= x <= 1.0 and 0.0 <= y <= 1.0):
-                raise ValueError(
-                    f"Vertex at index {idx} ({x}, {y}) is out of normalized bounds [0.0, 1.0]."
-                )
-        return vertices
+    def validate_roi_coordinates(cls, vertices: List[Any]) -> List[Any]:
+        return _validate_roi_payload(vertices)
 
 
 class CameraConfigCreate(CameraConfigBase):
@@ -87,9 +95,9 @@ class CameraConfigCreate(CameraConfigBase):
 class CameraConfigUpdate(BaseModel):
     """Schema for updating camera ROI polygon and threshold (PUT /api/cameras/{code}/config)."""
 
-    roi_polygon: Optional[List[List[float]]] = Field(
+    roi_polygon: Optional[List[Any]] = Field(
         None,
-        description="Updated normalized polygon coordinates [[x, y], ...]",
+        description="Updated normalized polygon coordinates [[x, y], ...] or multi-polygon [[[x, y], ...], ...]",
     )
     threshold_seconds: Optional[int] = Field(
         None,
@@ -102,22 +110,10 @@ class CameraConfigUpdate(BaseModel):
 
     @field_validator("roi_polygon")
     @classmethod
-    def validate_roi_coordinates(cls, vertices: Optional[List[List[float]]]) -> Optional[List[List[float]]]:
-        if vertices is None or not vertices:
-            return vertices
-
-        if len(vertices) < 3:
-            raise ValueError("ROI polygon must contain at least 3 vertices.")
-
-        for idx, vertex in enumerate(vertices):
-            if len(vertex) != 2:
-                raise ValueError(f"Vertex at index {idx} must be a 2D coordinate [x, y].")
-            x, y = vertex
-            if not (0.0 <= x <= 1.0 and 0.0 <= y <= 1.0):
-                raise ValueError(
-                    f"Vertex at index {idx} ({x}, {y}) must be normalized between 0.0 and 1.0."
-                )
-        return vertices
+    def validate_roi_coordinates(cls, vertices: Optional[List[Any]]) -> Optional[List[Any]]:
+        if vertices is None:
+            return None
+        return _validate_roi_payload(vertices)
 
 
 class CameraConfigResponse(CameraConfigBase):
@@ -194,6 +190,7 @@ class ViolationEventValidateRequest(BaseModel):
         description="Validated review decision ('Valid' to confirm or 'Invalid' to reject)",
     )
     validated_by: Optional[UUID] = Field(None, description="Supabase Auth UUID of the operator")
+    verifier_name: Optional[str] = Field(None, description="Display name of the operator who validated")
     plate_number: Optional[str] = Field(None, description="Manual license plate number verified/corrected by operator")
     reason: Optional[str] = Field(None, description="Reason or violation category")
     notes: Optional[str] = Field(None, description="Operator notes during review")

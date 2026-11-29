@@ -19,11 +19,12 @@ router = APIRouter(prefix="/api/users", tags=["Users"])
 class UserPersonnel(BaseModel):
     id: str
     full_name: str
-    nip: str
+    username: Optional[str] = None
+    nip: Optional[str] = None
     email: str
-    role: str = Field(..., description="Admin Utama, Operator CCTV, Verifikator Tiket, Teknisi Lapangan")
-    role_key: str = Field("operator", description="admin | operator | verifikator | teknisi")
-    placement: str = Field(..., description="Penempatan / Titik Pantau")
+    role: str = Field(..., description="Administrator atau Operator")
+    role_key: str = Field("operator", description="admin | operator")
+    placement: Optional[str] = Field("Semua Titik CCTV", description="Penempatan opsional")
     status: str = Field("Aktif", description="Aktif | Non-aktif")
     is_online: bool = Field(True)
     last_active: str
@@ -33,18 +34,22 @@ class UserPersonnel(BaseModel):
 
 class UserCreatePayload(BaseModel):
     full_name: str = Field(..., min_length=3)
-    nip: str = Field(..., min_length=8)
+    username: Optional[str] = Field(None, min_length=3)
+    nip: Optional[str] = None
     email: str
-    role: str = Field(default="Operator CCTV")
-    placement: str = Field(default="Pos Empang & Simpang BTM")
+    password: Optional[str] = Field(None, min_length=6)
+    role: str = Field(default="Operator")
+    placement: Optional[str] = Field(default="Semua Titik CCTV")
     status: str = Field(default="Aktif")
     phone: Optional[str] = None
 
 
 class UserUpdatePayload(BaseModel):
     full_name: Optional[str] = None
+    username: Optional[str] = None
     nip: Optional[str] = None
     email: Optional[str] = None
+    password: Optional[str] = None
     role: Optional[str] = None
     placement: Optional[str] = None
     status: Optional[str] = None
@@ -271,18 +276,18 @@ _personnel_store: List[Dict[str, Any]] = [dict(p) for p in DEFAULT_PERSONNEL]
 # ==============================================================================
 
 ROLE_KEY_MAP = {
+    "Administrator": "admin",
     "Admin Utama": "admin",
     "Admin Sistem": "admin",
+    "Operator": "operator",
     "Operator CCTV": "operator",
-    "Verifikator Tiket": "verifikator",
-    "Teknisi Lapangan": "teknisi",
+    "Verifikator Tiket": "operator",
+    "Teknisi Lapangan": "operator",
 }
 
 ROLE_LABEL_FROM_KEY = {
-    "admin": "Admin Utama",
-    "operator": "Operator CCTV",
-    "verifikator": "Verifikator Tiket",
-    "teknisi": "Teknisi Lapangan",
+    "admin": "Administrator",
+    "operator": "Operator",
 }
 
 
@@ -344,21 +349,21 @@ def _fetch_supabase_personnel() -> Optional[List[Dict[str, Any]]]:
 
             prof = profiles_map.get(uid, {})
             db_role = prof.get("role") or meta.get("role") or "operator"
-            role_key = meta.get("role_key") or db_role
-            role_label = meta.get("role_label") or ROLE_LABEL_FROM_KEY.get(role_key, "Operator CCTV")
+            role_key = "admin" if db_role == "admin" or meta.get("role_key") == "admin" else "operator"
+            role_label = "Administrator" if role_key == "admin" else "Operator"
             full_name = prof.get("full_name") or meta.get("full_name") or email.split("@")[0]
+            username_val = prof.get("username") or meta.get("username") or (email.split("@")[0] if "@" in email else uid[:8])
             status_val = meta.get("status") or "Aktif"
-            preferred_cam = prof.get("preferred_camera") or "empang"
-            default_placement = "Command Center Dishub" if role_key == "admin" else f"Pos {preferred_cam.title()}"
 
             personnel.append({
                 "id": uid,
                 "full_name": full_name,
-                "nip": meta.get("nip") or "-",
+                "username": username_val,
+                "nip": meta.get("nip") or username_val,
                 "email": email,
                 "role": role_label,
                 "role_key": role_key,
-                "placement": meta.get("placement") or default_placement,
+                "placement": "Semua Titik CCTV",
                 "status": status_val,
                 "is_online": bool(status_val == "Aktif" and last_sign_in),
                 "last_active": _format_last_active(last_sign_in),
@@ -421,9 +426,10 @@ def get_users(
     for p in source:
         if q_clean:
             match_name = q_clean in p["full_name"].lower()
-            match_nip = q_clean in p["nip"].lower()
+            match_user = q_clean in (p.get("username") or "").lower()
+            match_nip = q_clean in (p.get("nip") or "").lower()
             match_email = q_clean in p["email"].lower()
-            if not (match_name or match_nip or match_email):
+            if not (match_name or match_user or match_nip or match_email):
                 continue
 
         if role_clean:
@@ -475,18 +481,24 @@ def create_user(payload: UserCreatePayload) -> UserPersonnel:
     """
     role_key = ROLE_KEY_MAP.get(payload.role, "operator")
     db_role = "admin" if role_key == "admin" else "operator"
+    role_display = "Administrator" if db_role == "admin" else "Operator"
+    clean_email = payload.email.strip().lower()
+    clean_username = (payload.username or payload.nip or clean_email.split("@")[0]).strip().lower()
+    clean_nip = (payload.nip or clean_username).strip()
+    effective_password = payload.password or "SiloterDishub2026!"
+    effective_placement = payload.placement or "Semua Titik CCTV"
 
     supabase = get_supabase_client()
     live_users = _fetch_supabase_personnel()
 
     if supabase and live_users is not None:
         for existing in live_users:
-            if existing["nip"] != "-" and existing["nip"] == payload.nip.strip():
+            if (existing.get("username") or "").lower() == clean_username:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Pegawai dengan NIP {payload.nip} sudah terdaftar.",
+                    detail=f"Username '{clean_username}' sudah terdaftar.",
                 )
-            if existing["email"].lower() == payload.email.strip().lower():
+            if existing["email"].lower() == clean_email:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"Email {payload.email} sudah digunakan.",
@@ -494,17 +506,18 @@ def create_user(payload: UserCreatePayload) -> UserPersonnel:
 
         try:
             create_res = supabase.auth.admin.create_user({
-                "email": payload.email.strip().lower(),
-                "password": "SiloterDishub2026!",
+                "email": clean_email,
+                "password": effective_password,
                 "email_confirm": True,
                 "user_metadata": {
                     "full_name": payload.full_name.strip(),
-                    "nip": payload.nip.strip(),
+                    "username": clean_username,
+                    "nip": clean_nip,
                     "role": db_role,
                     "role_key": role_key,
-                    "role_label": payload.role,
-                    "placement": payload.placement,
-                    "status": payload.status,
+                    "role_label": role_display,
+                    "placement": effective_placement,
+                    "status": "Aktif",
                     "phone": payload.phone or "",
                 },
             })
@@ -512,22 +525,33 @@ def create_user(payload: UserCreatePayload) -> UserPersonnel:
             uid = str(getattr(created_user, "id", None) or (created_user.get("id") if isinstance(created_user, dict) else ""))
 
             if uid:
-                supabase.table("users_profile").upsert({
-                    "id": uid,
-                    "full_name": payload.full_name.strip(),
-                    "role": db_role,
-                    "preferred_camera": "empang",
-                }).execute()
+                try:
+                    supabase.table("users_profile").upsert({
+                        "id": uid,
+                        "username": clean_username,
+                        "email": clean_email,
+                        "full_name": payload.full_name.strip(),
+                        "role": db_role,
+                        "preferred_camera": "empang",
+                    }).execute()
+                except Exception:
+                    supabase.table("users_profile").upsert({
+                        "id": uid,
+                        "full_name": payload.full_name.strip(),
+                        "role": db_role,
+                        "preferred_camera": "empang",
+                    }).execute()
 
                 return UserPersonnel(
                     id=uid,
                     full_name=payload.full_name.strip(),
-                    nip=payload.nip.strip(),
-                    email=payload.email.strip().lower(),
-                    role=payload.role,
+                    username=clean_username,
+                    nip=clean_nip,
+                    email=clean_email,
+                    role=role_display,
                     role_key=role_key,
-                    placement=payload.placement,
-                    status=payload.status,
+                    placement=effective_placement,
+                    status="Aktif",
                     is_online=False,
                     last_active="Baru saja terdaftar",
                     phone=payload.phone,
@@ -544,12 +568,12 @@ def create_user(payload: UserCreatePayload) -> UserPersonnel:
 
     # Offline fallback
     for existing in _personnel_store:
-        if existing["nip"] == payload.nip.strip():
+        if (existing.get("username") or existing.get("nip") or "").lower() == clean_username:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Pegawai dengan NIP {payload.nip} sudah terdaftar.",
+                detail=f"Username '{clean_username}' sudah terdaftar.",
             )
-        if existing["email"].lower() == payload.email.strip().lower():
+        if existing["email"].lower() == clean_email:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Email {payload.email} sudah digunakan.",
@@ -559,13 +583,14 @@ def create_user(payload: UserCreatePayload) -> UserPersonnel:
     new_user = {
         "id": new_id,
         "full_name": payload.full_name.strip(),
-        "nip": payload.nip.strip(),
-        "email": payload.email.strip().lower(),
-        "role": payload.role,
+        "username": clean_username,
+        "nip": clean_nip,
+        "email": clean_email,
+        "role": role_display,
         "role_key": role_key,
-        "placement": payload.placement,
-        "status": payload.status,
-        "is_online": True if payload.status == "Aktif" else False,
+        "placement": effective_placement,
+        "status": "Aktif",
+        "is_online": True,
         "last_active": "Baru saja terdaftar",
         "phone": payload.phone,
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -593,41 +618,58 @@ def update_user(user_id: str, payload: UserUpdatePayload) -> UserPersonnel:
             )
 
         new_full_name = payload.full_name.strip() if payload.full_name is not None else target["full_name"]
-        new_nip = payload.nip.strip() if payload.nip is not None else target["nip"]
+        new_username = (payload.username or payload.nip or target.get("username") or "").strip().lower()
+        new_nip = (payload.nip or new_username or target.get("nip") or "-").strip()
         new_email = payload.email.strip().lower() if payload.email is not None else target["email"]
         new_role_label = payload.role if payload.role is not None else target["role"]
         new_role_key = ROLE_KEY_MAP.get(new_role_label, target.get("role_key", "operator"))
         db_role = "admin" if new_role_key == "admin" else "operator"
-        new_placement = payload.placement if payload.placement is not None else target["placement"]
+        role_display = "Administrator" if db_role == "admin" else "Operator"
+        new_placement = payload.placement if payload.placement is not None else target.get("placement", "Semua Titik CCTV")
         new_status = payload.status if payload.status is not None else target["status"]
         new_phone = payload.phone if payload.phone is not None else (target.get("phone") or "")
 
         try:
-            supabase.auth.admin.update_user_by_id(user_id, {
+            auth_update: Dict[str, Any] = {
                 "email": new_email,
                 "user_metadata": {
                     "full_name": new_full_name,
+                    "username": new_username,
                     "nip": new_nip,
                     "role": db_role,
                     "role_key": new_role_key,
-                    "role_label": new_role_label,
+                    "role_label": role_display,
                     "placement": new_placement,
                     "status": new_status,
                     "phone": new_phone,
                 },
-            })
-            supabase.table("users_profile").upsert({
-                "id": user_id,
-                "full_name": new_full_name,
-                "role": db_role,
-            }).execute()
+            }
+            if payload.password and len(payload.password.strip()) >= 6:
+                auth_update["password"] = payload.password.strip()
+
+            supabase.auth.admin.update_user_by_id(user_id, auth_update)
+            try:
+                supabase.table("users_profile").upsert({
+                    "id": user_id,
+                    "username": new_username,
+                    "email": new_email,
+                    "full_name": new_full_name,
+                    "role": db_role,
+                }).execute()
+            except Exception:
+                supabase.table("users_profile").upsert({
+                    "id": user_id,
+                    "full_name": new_full_name,
+                    "role": db_role,
+                }).execute()
 
             return UserPersonnel(
                 id=user_id,
                 full_name=new_full_name,
+                username=new_username,
                 nip=new_nip,
                 email=new_email,
-                role=new_role_label,
+                role=role_display,
                 role_key=new_role_key,
                 placement=new_placement,
                 status=new_status,

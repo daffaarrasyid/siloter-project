@@ -1,25 +1,22 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback } from "react";
-import { useRouter } from "next/navigation";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { Sidebar } from "@/components/layout/sidebar";
 import { UserProfileMenu } from "@/components/layout/user-profile-menu";
 import {
-  Layers,
   Save,
-  RotateCcw,
   Undo2,
   Video,
-  Sliders,
   CheckCircle2,
-  ShieldCheck,
   AlertTriangle,
   MapPin,
   Info,
-  Edit3,
   Clock,
   Check,
   X,
+  Plus,
+  Move,
+  Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { RubberSegment } from "@/components/ui/rubber-segment";
@@ -29,122 +26,217 @@ interface NormalizedPoint {
   y: number; // 0.0 - 1.0
 }
 
+type Polygon = NormalizedPoint[];
+type EditorMode = "idle" | "draw" | "edit" | "delete";
+
 interface CameraOption {
   code: string;
-  name: string;
+  label: string;
   dbName: string;
   sub: string;
+  defaultWidth: number;
+  defaultHeight: number;
   defaultThreshold: number;
 }
 
 const CAMERAS: CameraOption[] = [
   {
     code: "empang",
-    name: "CCTV 01 • Simpang BTM",
+    label: "CCTV 01 • Empang",
     dbName: "Jl. Djuanda - Empang",
     sub: "Bogor Selatan",
+    defaultWidth: 1920,
+    defaultHeight: 1080,
     defaultThreshold: 60,
   },
   {
     code: "surken",
-    name: "CCTV 02 • Suryakencana",
+    label: "CCTV 02 • Suryakencana",
     dbName: "Jl. Djuanda - Suryakencana",
     sub: "Bogor Tengah",
+    defaultWidth: 1920,
+    defaultHeight: 1080,
     defaultThreshold: 60,
   },
   {
     code: "balaikota",
-    name: "CCTV 03 • Balaikota",
+    label: "CCTV 03 • Balaikota",
     dbName: "Jl. Djuanda - Balaikota",
     sub: "Bogor Tengah",
+    defaultWidth: 704,
+    defaultHeight: 576,
     defaultThreshold: 60,
   },
 ];
 
-export default function ZonesPage() {
-  const router = useRouter();
+function serializePolygons(polys: Polygon[]): string {
+  return JSON.stringify(
+    polys.map((poly) =>
+      poly.map((p) => [Number(p.x.toFixed(4)), Number(p.y.toFixed(4))])
+    )
+  );
+}
 
-  // Kamera aktif yang sedang diatur
+function parseRoiFromApi(rawRoi: unknown): Polygon[] {
+  if (!Array.isArray(rawRoi) || rawRoi.length === 0) return [];
+  const first = rawRoi[0];
+  // Multi-polygon format: [[[x, y], ...], ...]
+  if (Array.isArray(first) && first.length > 0 && Array.isArray(first[0])) {
+    return rawRoi
+      .filter((poly) => Array.isArray(poly) && poly.length >= 3)
+      .map((poly: number[][]) =>
+        poly.map((pt) => ({ x: Number(pt[0]), y: Number(pt[1]) }))
+      );
+  }
+  // Single polygon format: [[x, y], ...]
+  if (rawRoi.length >= 3 && Array.isArray(first) && typeof first[0] === "number") {
+    return [
+      (rawRoi as number[][]).map((pt) => ({
+        x: Number(pt[0]),
+        y: Number(pt[1]),
+      })),
+    ];
+  }
+  return [];
+}
+
+function isPointInPolygon(pt: NormalizedPoint, poly: Polygon): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i].x;
+    const yi = poly[i].y;
+    const xj = poly[j].x;
+    const yj = poly[j].y;
+    const intersect =
+      yi > pt.y !== yj > pt.y &&
+      pt.x < ((xj - xi) * (pt.y - yi)) / (yj - yi + 1e-9) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+export default function ZonesPage() {
   const [selectedCamera, setSelectedCamera] = useState<string>("empang");
 
-  // Mode Gambar Poligon
-  const [isDrawing, setIsDrawing] = useState<boolean>(false);
-  const [isPolygonClosed, setIsPolygonClosed] = useState<boolean>(false);
+  // Resolusi aktual stream kamera (mencegah crop agar kanvas presisi 1:1 dengan backend)
+  const [camResolution, setCamResolution] = useState<{ w: number; h: number }>({
+    w: 1920,
+    h: 1080,
+  });
 
-  // Titik poligon tersimpan (relatif 0.0 - 1.0)
-  const [points, setPoints] = useState<NormalizedPoint[]>([]);
+  // Daftar poligon tersimpan & sedang diedit
+  const [savedPolygons, setSavedPolygons] = useState<Polygon[]>([]);
+  const [polygons, setPolygons] = useState<Polygon[]>([]);
+  const [draftPoints, setDraftPoints] = useState<NormalizedPoint[]>([]);
 
-  // Posisi kursor realtime untuk garis panduan elastis (drag/hover guide)
+  // Mode interaksi kanvas
+  const [editorMode, setEditorMode] = useState<EditorMode>("idle");
   const [mousePos, setMousePos] = useState<NormalizedPoint | null>(null);
+  const [draggingVertex, setDraggingVertex] = useState<{
+    polyIdx: number;
+    ptIdx: number;
+  } | null>(null);
+  const [hoveredDeleteIdx, setHoveredDeleteIdx] = useState<number | null>(null);
+  const [deleteConfirmIdx, setDeleteConfirmIdx] = useState<number | null>(null);
 
-  // Ambang batas durasi ngetem (detik)
-  const [thresholdSeconds, setThresholdSeconds] = useState<number>(60);
+  // Pengaturan Threshold Input (Simpan / Batal muncul saat diubah)
+  const [savedThreshold, setSavedThreshold] = useState<number>(60);
+  const [thresholdInput, setThresholdInput] = useState<string>("60");
+  const [isSavingThreshold, setIsSavingThreshold] = useState<boolean>(false);
 
-  // Status simpan ke API
-  const [isSaving, setIsSaving] = useState<boolean>(false);
+  // Status simpan ROI & stream
+  const [isSavingRoi, setIsSavingRoi] = useState<boolean>(false);
   const [streamError, setStreamError] = useState<boolean>(false);
-  const [streamKey, setStreamKey] = useState<number>(Date.now());
+  const [streamKey, setStreamKey] = useState<number>(0);
 
-  const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const currentCamera = CAMERAS.find((c) => c.code === selectedCamera) || CAMERAS[0];
+  const currentCamera =
+    CAMERAS.find((c) => c.code === selectedCamera) || CAMERAS[0];
   const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
-  // 1. Load data konfigurasi kamera saat ini dari backend
-  const loadCameraConfig = useCallback(async (camCode: string) => {
-    try {
-      const res = await fetch(`${apiUrl}/api/cameras`);
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data)) {
-          const found = data.find((c: any) => c.camera_code === camCode);
-          if (found) {
-            if (found.threshold_seconds) {
-              setThresholdSeconds(found.threshold_seconds);
-            }
-            if (found.roi_polygon && Array.isArray(found.roi_polygon) && found.roi_polygon.length >= 3) {
-              const mapped: NormalizedPoint[] = found.roi_polygon.map((pt: number[]) => ({
-                x: pt[0],
-                y: pt[1],
-              }));
-              setPoints(mapped);
-              setIsPolygonClosed(true);
-              setIsDrawing(false);
-            } else {
-              // Default state: ZONA ROI KOSONG
-              setPoints([]);
-              setIsPolygonClosed(false);
-              setIsDrawing(false);
+  // Deteksi perubahan poligon dibandingkan data tersimpan di server
+  const hasPolygonChanges = useMemo(() => {
+    return serializePolygons(polygons) !== serializePolygons(savedPolygons);
+  }, [polygons, savedPolygons]);
+
+  // Deteksi perubahan threshold
+  const parsedThreshold = Number(thresholdInput);
+  const isThresholdValid =
+    !Number.isNaN(parsedThreshold) &&
+    Number.isInteger(parsedThreshold) &&
+    parsedThreshold >= 10 &&
+    parsedThreshold <= 600;
+  const hasThresholdChanges =
+    thresholdInput.trim() !== String(savedThreshold);
+
+  // 1. Load konfigurasi kamera dari backend
+  const loadCameraConfig = useCallback(
+    async (camCode: string) => {
+      const camMeta = CAMERAS.find((c) => c.code === camCode) || CAMERAS[0];
+      setCamResolution({ w: camMeta.defaultWidth, h: camMeta.defaultHeight });
+
+      try {
+        const res = await fetch(`${apiUrl}/api/cameras`);
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data)) {
+            const found = data.find((c: any) => c.camera_code === camCode);
+            if (found) {
+              if (found.resolution_width && found.resolution_height) {
+                setCamResolution({
+                  w: found.resolution_width,
+                  h: found.resolution_height,
+                });
+              }
+              const thresh = found.threshold_seconds ?? camMeta.defaultThreshold;
+              setSavedThreshold(thresh);
+              setThresholdInput(String(thresh));
+
+              const parsed = parseRoiFromApi(found.roi_polygon);
+              setSavedPolygons(parsed);
+              setPolygons(parsed);
+              setDraftPoints([]);
+              setEditorMode("idle");
+              setDeleteConfirmIdx(null);
+              setHoveredDeleteIdx(null);
+              return;
             }
           }
         }
+      } catch (err) {
+        console.warn("Backend cameras API unreachable:", err);
       }
-    } catch (err) {
-      console.warn("Backend cameras API unreachable:", err);
-    }
-  }, [apiUrl]);
+
+      setSavedThreshold(camMeta.defaultThreshold);
+      setThresholdInput(String(camMeta.defaultThreshold));
+      setSavedPolygons([]);
+      setPolygons([]);
+      setDraftPoints([]);
+      setEditorMode("idle");
+    },
+    [apiUrl]
+  );
 
   useEffect(() => {
     setStreamError(false);
     loadCameraConfig(selectedCamera);
   }, [selectedCamera, loadCameraConfig]);
 
-  // 2. Menghitung posisi koordinat normalisasi (0.0 - 1.0) dari event mouse
-  const getNormalizedCoordinates = (e: React.MouseEvent<HTMLCanvasElement>): NormalizedPoint | null => {
+  // 2. Hitung koordinat normalisasi [0.0 - 1.0] dari pointer event
+  const getNormalizedCoords = (
+    e: React.PointerEvent<HTMLCanvasElement> | React.MouseEvent<HTMLCanvasElement>
+  ): NormalizedPoint | null => {
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
-    const xPx = e.clientX - rect.left;
-    const yPx = e.clientY - rect.top;
-
-    const normX = Math.max(0.0, Math.min(1.0, xPx / rect.width));
-    const normY = Math.max(0.0, Math.min(1.0, yPx / rect.height));
-
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const normX = Math.max(0.0, Math.min(1.0, (e.clientX - rect.left) / rect.width));
+    const normY = Math.max(0.0, Math.min(1.0, (e.clientY - rect.top) / rect.height));
     return { x: normX, y: normY };
   };
 
-  // 3. Render Canvas Poligon & Garis Panduan Dinamis
+  // 3. Render Kanvas (Poligon Tersimpan + Draft + Mode Edit/Delete)
   const drawCanvas = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -153,116 +245,149 @@ export default function ZonesPage() {
 
     const w = canvas.width;
     const h = canvas.height;
-
-    // Bersihkan canvas
     ctx.clearRect(0, 0, w, h);
 
-    if (points.length === 0 && !mousePos) return;
+    // A. Render semua poligon yang sudah tertutup
+    polygons.forEach((poly, polyIdx) => {
+      if (poly.length < 3) return;
+      const isDeleteHovered = editorMode === "delete" && hoveredDeleteIdx === polyIdx;
 
-    // A. Gambar polygon yang sudah terbentuk
-    if (points.length > 0) {
       ctx.beginPath();
-      ctx.moveTo(points[0].x * w, points[0].y * h);
-
-      for (let i = 1; i < points.length; i++) {
-        ctx.lineTo(points[i].x * w, points[i].y * h);
+      ctx.moveTo(poly[0].x * w, poly[0].y * h);
+      for (let i = 1; i < poly.length; i++) {
+        ctx.lineTo(poly[i].x * w, poly[i].y * h);
       }
+      ctx.closePath();
 
-      if (isPolygonClosed) {
-        ctx.closePath();
-        // Fill poligon kuning transparan
-        ctx.fillStyle = "rgba(245, 158, 11, 0.22)";
-        ctx.fill();
-        // Garis tepi solid kuning tajam
-        ctx.strokeStyle = "rgba(245, 158, 11, 1.0)";
-        ctx.lineWidth = 3;
-        ctx.setLineDash([]);
-        ctx.stroke();
-      } else {
-        // Garis penghubung titik terkunci
-        ctx.strokeStyle = "rgba(59, 130, 246, 0.95)";
-        ctx.lineWidth = 2.5;
-        ctx.setLineDash([]);
-        ctx.stroke();
+      ctx.fillStyle = isDeleteHovered
+        ? "rgba(239, 68, 68, 0.34)"
+        : "rgba(245, 158, 11, 0.18)";
+      ctx.fill();
 
-        // B. Gambar garis elastis dinamis (guide line) ke kursor mouse saat ini
-        if (mousePos && isDrawing) {
-          const lastPoint = points[points.length - 1];
+      ctx.strokeStyle = isDeleteHovered
+        ? "rgba(239, 68, 68, 1.0)"
+        : editorMode === "edit"
+        ? "rgba(59, 130, 246, 0.95)"
+        : "rgba(245, 158, 11, 0.95)";
+      ctx.lineWidth = isDeleteHovered ? 3.5 : 2.5;
+      ctx.setLineDash([]);
+      ctx.stroke();
+
+      // Label nomor poligon di tengah (centroid)
+      const cx = (poly.reduce((acc, p) => acc + p.x, 0) / poly.length) * w;
+      const cy = (poly.reduce((acc, p) => acc + p.y, 0) / poly.length) * h;
+      ctx.font = "600 11px sans-serif";
+      ctx.fillStyle = isDeleteHovered ? "#fecaca" : "#fef3c7";
+      ctx.textAlign = "center";
+      ctx.fillText(
+        isDeleteHovered ? `Klik Hapus ROI #${polyIdx + 1}` : `ROI #${polyIdx + 1}`,
+        cx,
+        cy
+      );
+      ctx.textAlign = "left";
+
+      // Gambar handle titik simpul saat mode edit atau idle
+      if (editorMode === "edit" || editorMode === "idle") {
+        poly.forEach((pt, ptIdx) => {
+          const px = pt.x * w;
+          const py = pt.y * h;
+          const isActiveDrag =
+            draggingVertex?.polyIdx === polyIdx && draggingVertex?.ptIdx === ptIdx;
+
           ctx.beginPath();
-          ctx.moveTo(lastPoint.x * w, lastPoint.y * h);
-          ctx.lineTo(mousePos.x * w, mousePos.y * h);
-          ctx.strokeStyle = "rgba(239, 68, 68, 0.9)";
+          ctx.arc(
+            px,
+            py,
+            editorMode === "edit" ? (isActiveDrag ? 9 : 7) : 5,
+            0,
+            Math.PI * 2
+          );
+          ctx.fillStyle =
+            editorMode === "edit"
+              ? isActiveDrag
+                ? "#2563eb"
+                : "#3b82f6"
+              : "#f59e0b";
+          ctx.fill();
           ctx.lineWidth = 2;
-          ctx.setLineDash([6, 4]); // Garis putus-putus elastis
+          ctx.strokeStyle = "#ffffff";
           ctx.stroke();
-          ctx.setLineDash([]);
-        }
+
+          if (editorMode === "edit") {
+            ctx.font = "600 10px sans-serif";
+            ctx.fillStyle = "#ffffff";
+            ctx.fillText(`T${ptIdx + 1}`, px + 9, py - 6);
+          }
+        });
+      }
+    });
+
+    // B. Render poligon draft yang sedang digambar
+    if (editorMode === "draw" && draftPoints.length > 0) {
+      ctx.beginPath();
+      ctx.moveTo(draftPoints[0].x * w, draftPoints[0].y * h);
+      for (let i = 1; i < draftPoints.length; i++) {
+        ctx.lineTo(draftPoints[i].x * w, draftPoints[i].y * h);
+      }
+      ctx.strokeStyle = "rgba(59, 130, 246, 0.95)";
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([]);
+      ctx.stroke();
+
+      if (mousePos) {
+        const last = draftPoints[draftPoints.length - 1];
+        ctx.beginPath();
+        ctx.moveTo(last.x * w, last.y * h);
+        ctx.lineTo(mousePos.x * w, mousePos.y * h);
+        ctx.strokeStyle = "rgba(239, 68, 68, 0.9)";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
       }
 
-      // C. Gambar setiap titik simpul (node vertices)
-      points.forEach((pt, idx) => {
+      draftPoints.forEach((pt, idx) => {
         const px = pt.x * w;
         const py = pt.y * h;
-        const isStartPoint = idx === 0;
-
+        const isFirst = idx === 0;
         ctx.beginPath();
-        ctx.arc(px, py, isStartPoint ? 8 : 6, 0, Math.PI * 2);
+        ctx.arc(px, py, isFirst ? 8 : 6, 0, Math.PI * 2);
+        ctx.fillStyle = isFirst ? "#2563eb" : "#f59e0b";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
 
-        if (isStartPoint) {
-          // Titik 1: Aksen Biru Khusus
-          ctx.fillStyle = "#2563eb";
-          ctx.fill();
-          ctx.lineWidth = 2.5;
-          ctx.strokeStyle = "#ffffff";
-          ctx.stroke();
-
-          // Label "Titik 1 (Start)"
-          ctx.font = "bold 11px sans-serif";
-          ctx.fillStyle = "#ffffff";
-          ctx.fillText("T1 (Awal)", px + 10, py - 8);
-        } else {
-          // Titik berikutnya: Aksen Amber/Kuning
-          ctx.fillStyle = "#f59e0b";
-          ctx.fill();
-          ctx.lineWidth = 2;
-          ctx.strokeStyle = "#ffffff";
-          ctx.stroke();
-
-          ctx.font = "10px sans-serif";
-          ctx.fillStyle = "#ffffff";
-          ctx.fillText(`T${idx + 1}`, px + 8, py - 6);
-        }
+        ctx.font = "600 11px sans-serif";
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(isFirst ? "T1 (Awal)" : `T${idx + 1}`, px + 10, py - 6);
       });
 
-      // D. Indikator Magnetic Snap saat kursor dekat Titik 1 (untuk menutup poligon)
-      if (isDrawing && !isPolygonClosed && points.length >= 3 && mousePos) {
-        const startPt = points[0];
+      // Magnetic snap ke Titik 1 untuk menutup poligon
+      if (draftPoints.length >= 3 && mousePos) {
+        const startPt = draftPoints[0];
         const dist = Math.hypot(startPt.x - mousePos.x, startPt.y - mousePos.y);
-
-        // Jika jarak < 0.04 normalisasi (~30px)
         if (dist < 0.04) {
           ctx.beginPath();
           ctx.arc(startPt.x * w, startPt.y * h, 14, 0, Math.PI * 2);
-          ctx.strokeStyle = "rgba(16, 185, 129, 0.9)";
+          ctx.strokeStyle = "rgba(16, 185, 129, 0.95)";
           ctx.lineWidth = 3;
           ctx.setLineDash([4, 3]);
           ctx.stroke();
           ctx.setLineDash([]);
 
-          ctx.font = "bold 11px sans-serif";
+          ctx.font = "600 11px sans-serif";
           ctx.fillStyle = "#10b981";
           ctx.fillText("Klik untuk Tutup Poligon", startPt.x * w + 16, startPt.y * h + 4);
         }
       }
     }
-  }, [points, mousePos, isDrawing, isPolygonClosed]);
+  }, [polygons, draftPoints, editorMode, mousePos, draggingVertex, hoveredDeleteIdx]);
 
-  // Jalankan render setiap ada perubahan titik atau mouse move
   useEffect(() => {
     drawCanvas();
   }, [drawCanvas]);
 
-  // Sinkronisasi resolusi internal canvas dengan ukuran tampilan CSS
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -277,279 +402,296 @@ export default function ZonesPage() {
     return () => resizeObserver.disconnect();
   }, [drawCanvas]);
 
-  // 4. Handler Interaksi Klik Kanvas (Kunci Titik Demi Titik)
-  const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!isDrawing) {
-      if (isPolygonClosed) {
-        toast.info("Poligon sudah terkunci. Klik 'Gambar Ulang Poligon' jika ingin mengubah.");
+  // 4. Handler Pointer Down / Click / Move / Up pada Kanvas
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const pt = getNormalizedCoords(e);
+    if (!pt) return;
+
+    if (editorMode === "draw") {
+      if (draftPoints.length >= 3) {
+        const startPt = draftPoints[0];
+        const dist = Math.hypot(startPt.x - pt.x, startPt.y - pt.y);
+        if (dist < 0.04) {
+          setPolygons((prev) => [...prev, draftPoints]);
+          setDraftPoints([]);
+          setEditorMode("idle");
+          setMousePos(null);
+          toast.success(`Poligon ROI #${polygons.length + 1} berhasil ditambahkan! Klik Simpan Perubahan untuk mengaktifkan.`);
+          return;
+        }
+      }
+      setDraftPoints((prev) => [...prev, pt]);
+      return;
+    }
+
+    if (editorMode === "edit") {
+      // Cari titik simpul terdekat dalam radius 0.035
+      let bestDist = 0.035;
+      let hit: { polyIdx: number; ptIdx: number } | null = null;
+      polygons.forEach((poly, polyIdx) => {
+        poly.forEach((v, ptIdx) => {
+          const d = Math.hypot(v.x - pt.x, v.y - pt.y);
+          if (d < bestDist) {
+            bestDist = d;
+            hit = { polyIdx, ptIdx };
+          }
+        });
+      });
+
+      if (hit) {
+        setDraggingVertex(hit);
+        (e.target as HTMLCanvasElement).setPointerCapture(e.pointerId);
       }
       return;
     }
 
-    const normPt = getNormalizedCoordinates(e);
-    if (!normPt) return;
+    if (editorMode === "delete") {
+      // Cari poligon yang diklik (dari urutan paling atas)
+      for (let idx = polygons.length - 1; idx >= 0; idx--) {
+        if (isPointInPolygon(pt, polygons[idx])) {
+          setDeleteConfirmIdx(idx);
+          return;
+        }
+      }
+      toast.info("Klik tepat di dalam area poligon yang ingin dihapus.");
+    }
+  };
 
-    // Kasus 1: Mengunci Titik Pertama
-    if (points.length === 0) {
-      setPoints([normPt]);
-      toast.success("Titik 1 (Awal) terkunci! Gerakkan kursor lalu klik untuk mengunci titik ke-2.");
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const pt = getNormalizedCoords(e);
+    if (!pt) return;
+
+    if (editorMode === "draw") {
+      setMousePos(pt);
       return;
     }
 
-    // Kasus 2: Menutup poligon jika klik mendekati Titik 1 dan titik >= 3
-    const startPt = points[0];
-    const dist = Math.hypot(startPt.x - normPt.x, startPt.y - normPt.y);
-    if (points.length >= 3 && dist < 0.04) {
-      setIsPolygonClosed(true);
-      setIsDrawing(false);
+    if (editorMode === "edit" && draggingVertex) {
+      setPolygons((prev) =>
+        prev.map((poly, pIdx) =>
+          pIdx !== draggingVertex.polyIdx
+            ? poly
+            : poly.map((v, vIdx) => (vIdx === draggingVertex.ptIdx ? pt : v))
+        )
+      );
+      return;
+    }
+
+    if (editorMode === "delete") {
+      let found: number | null = null;
+      for (let idx = polygons.length - 1; idx >= 0; idx--) {
+        if (isPointInPolygon(pt, polygons[idx])) {
+          found = idx;
+          break;
+        }
+      }
+      setHoveredDeleteIdx(found);
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (draggingVertex) {
+      setDraggingVertex(null);
+      try {
+        (e.target as HTMLCanvasElement).releasePointerCapture(e.pointerId);
+      } catch {}
+    }
+  };
+
+  const handlePointerLeave = () => {
+    setMousePos(null);
+    setHoveredDeleteIdx(null);
+  };
+
+  // 5. Tombol Aksi Toolbar atas Video (Tambah Poligon, Edit Titik, Hapus Poligon)
+  const handleToggleAddPolygon = () => {
+    if (editorMode === "draw") {
+      setDraftPoints([]);
+      setEditorMode("idle");
       setMousePos(null);
-      toast.success(`Poligon ROI berhasil ditutup sempurna dengan ${points.length} titik simpul!`);
       return;
     }
-
-    // Kasus 3: Mengunci Titik Berikutnya (Titik 2, 3, dst)
-    const nextIdx = points.length + 1;
-    setPoints((prev) => [...prev, normPt]);
-    toast.info(`Titik ${nextIdx} terkunci! Lanjutkan mengklik hingga kembali ke Titik 1.`);
+    setDraftPoints([]);
+    setEditorMode("draw");
+    setDeleteConfirmIdx(null);
+    toast.info("Klik pada layar video untuk menentukan titik-titik poligon baru.");
   };
 
-  // 5. Handler Mouse Move (Dynamic Elastic Line)
-  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!isDrawing || isPolygonClosed || points.length === 0) return;
-    const normPt = getNormalizedCoordinates(e);
-    if (normPt) {
-      setMousePos(normPt);
+  const handleToggleEditPoints = () => {
+    if (polygons.length === 0) {
+      toast.info("Belum ada poligon ROI. Klik 'Tambah Poligon' terlebih dahulu.");
+      return;
     }
+    if (editorMode === "edit") {
+      setEditorMode("idle");
+      return;
+    }
+    setDraftPoints([]);
+    setEditorMode("edit");
+    setDeleteConfirmIdx(null);
+    toast.info("Mode Edit Titik: Seret titik simpul biru pada poligon untuk menggesernya.");
   };
 
-  const handleMouseLeave = () => {
-    setMousePos(null);
+  const handleToggleDeleteMode = () => {
+    if (polygons.length === 0) {
+      toast.info("Tidak ada poligon ROI yang dapat dihapus.");
+      return;
+    }
+    if (editorMode === "delete") {
+      setEditorMode("idle");
+      setHoveredDeleteIdx(null);
+      return;
+    }
+    setDraftPoints([]);
+    setEditorMode("delete");
+    setDeleteConfirmIdx(null);
+    toast.info("Mode Hapus: Klik area poligon pada video yang ingin dihapus.");
   };
 
-  // 6. Action: Mulai Gambar Poligon Baru
-  const handleStartDrawing = () => {
-    setPoints([]);
-    setIsPolygonClosed(false);
-    setIsDrawing(true);
-    setMousePos(null);
-    toast.info("Mode Gambar Aktif: Klik pada layar video untuk mengunci Titik 1.");
-  };
-
-  // 7. Action: Tutup Poligon Manual
-  const handleClosePolygon = () => {
-    if (points.length < 3) {
+  const handleCloseDraftPolygon = () => {
+    if (draftPoints.length < 3) {
       toast.error("Poligon membutuhkan minimal 3 titik sudut.");
       return;
     }
-    setIsPolygonClosed(true);
-    setIsDrawing(false);
+    setPolygons((prev) => [...prev, draftPoints]);
+    setDraftPoints([]);
+    setEditorMode("idle");
     setMousePos(null);
-    toast.success(`Poligon ROI berhasil ditutup sempurna (${points.length} titik).`);
+    toast.success(`Poligon ROI #${polygons.length + 1} ditutup! Klik Simpan Perubahan untuk menerapkan.`);
   };
 
-  // 8. Action: Undo Titik Terakhir
-  const handleUndoPoint = () => {
-    if (points.length === 0) return;
-    setPoints((prev) => prev.slice(0, -1));
-    setIsPolygonClosed(false);
-    setIsDrawing(true);
-    toast.info("Titik terakhir dibatalkan.");
+  const handleConfirmDeletePolygon = () => {
+    if (deleteConfirmIdx === null) return;
+    const removedNum = deleteConfirmIdx + 1;
+    setPolygons((prev) => prev.filter((_, idx) => idx !== deleteConfirmIdx));
+    setDeleteConfirmIdx(null);
+    setHoveredDeleteIdx(null);
+    setEditorMode("idle");
+    toast.success(`Poligon ROI #${removedNum} dihapus dari kanvas. Klik Simpan Perubahan untuk menyimpan.`);
   };
 
-  // 9. Action: Reset / Kosongkan Poligon (Sinkronisasi Langsung ke Backend)
-  const handleResetPolygon = async () => {
-    setPoints([]);
-    setIsPolygonClosed(false);
-    setIsDrawing(false);
-    setMousePos(null);
+  // 6. Simpan Perubahan Poligon ROI ke Backend (Hanya aktif jika ada perubahan)
+  const handleSavePolygons = async () => {
+    if (draftPoints.length > 0) {
+      toast.error("Selesaikan atau batalkan poligon yang sedang digambar terlebih dahulu.");
+      return;
+    }
 
-    setIsSaving(true);
+    setIsSavingRoi(true);
+    try {
+      // Backward compatible: 1 polygon -> [[x, y], ...], >1 polygons -> [[[x, y], ...], ...]
+      let formattedRoi: any = [];
+      if (polygons.length === 1) {
+        formattedRoi = polygons[0].map((p) => [
+          Number(p.x.toFixed(4)),
+          Number(p.y.toFixed(4)),
+        ]);
+      } else if (polygons.length > 1) {
+        formattedRoi = polygons.map((poly) =>
+          poly.map((p) => [Number(p.x.toFixed(4)), Number(p.y.toFixed(4))])
+        );
+      }
+
+      const res = await fetch(`${apiUrl}/api/cameras/${selectedCamera}/config`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          roi_polygon: formattedRoi,
+          threshold_seconds: savedThreshold,
+          is_configured: polygons.length > 0,
+        }),
+      });
+
+      if (res.ok) {
+        setSavedPolygons(polygons);
+        setEditorMode("idle");
+        setStreamKey(Date.now());
+        if (polygons.length > 0) {
+          toast.success(
+            `${polygons.length} zona ROI untuk ${currentCamera.dbName} berhasil disimpan dan aktif secara realtime!`
+          );
+        } else {
+          toast.info(`Seluruh zona ROI untuk ${currentCamera.dbName} telah dinonaktifkan.`);
+        }
+      } else {
+        toast.error("Gagal menyimpan perubahan zona ROI ke backend.");
+      }
+    } catch (err) {
+      console.error("Gagal menyimpan ROI:", err);
+      toast.error("Terjadi kesalahan koneksi ke backend.");
+    } finally {
+      setIsSavingRoi(false);
+    }
+  };
+
+  // 7. Simpan / Batal Pengaturan Threshold Input
+  const handleSaveThreshold = async () => {
+    if (!isThresholdValid) {
+      toast.error("Masukkan angka threshold bulat antara 10 hingga 600 detik.");
+      return;
+    }
+
+    setIsSavingThreshold(true);
     try {
       const res = await fetch(`${apiUrl}/api/cameras/${selectedCamera}/config`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          roi_polygon: [],
-          threshold_seconds: thresholdSeconds,
-          is_configured: false,
+          threshold_seconds: parsedThreshold,
         }),
       });
 
       if (res.ok) {
-        setStreamKey(Date.now());
-        toast.success(`Zona ROI untuk ${currentCamera.dbName} berhasil dihapus dari kamera! Box kuning telah dibersihkan.`);
+        setSavedThreshold(parsedThreshold);
+        setThresholdInput(String(parsedThreshold));
+        toast.success(
+          `Batas toleransi ngetem ${currentCamera.dbName} diperbarui menjadi ${parsedThreshold} detik.`
+        );
       } else {
-        toast.warning("Zona di layar dikosongkan, namun gagal memperbarui backend.");
+        toast.error("Gagal menyimpan perubahan threshold ke backend.");
       }
     } catch (err) {
-      console.warn("Koneksi backend:", err);
-      toast.info("Titik poligon di kanvas telah dikosongkan.");
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  // 9b. Action: Reset Semua Kamera Sekaligus ke Default (Kosong)
-  const handleResetAllCameras = async () => {
-    setIsSaving(true);
-    try {
-      const res = await fetch(`${apiUrl}/api/cameras/reset-all-rois`, {
-        method: "POST",
-      });
-
-      if (res.ok) {
-        setPoints([]);
-        setIsPolygonClosed(false);
-        setIsDrawing(false);
-        setMousePos(null);
-        setStreamKey(Date.now());
-        toast.success("Seluruh 3 kamera CCTV telah berhasil direset ke zona default kosong (tanpa box).");
-      } else {
-        toast.error("Gagal melakukan reset seluruh kamera ke backend.");
-      }
-    } catch (err) {
-      console.error("Gagal reset all cameras:", err);
-      toast.error("Gagal terhubung ke backend untuk reset seluruh kamera.");
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  // 10. Action: Simpan Konfigurasi ROI ke Backend API (Hot-Reload)
-  const handleSaveConfig = async () => {
-    if (points.length > 0 && !isPolygonClosed) {
-      toast.error("Poligon belum ditutup! Klik kembali ke Titik 1 atau tekan 'Tutup Poligon' sebelum menyimpan.");
-      return;
-    }
-
-    setIsSaving(true);
-    try {
-      // Normalisasi koordinat menjadi array [[x, y], ...]
-      const formattedRoi = isPolygonClosed && points.length >= 3
-        ? points.map((p) => [Number(p.x.toFixed(4)), Number(p.y.toFixed(4))])
-        : [];
-
-      const payload = {
-        roi_polygon: formattedRoi,
-        threshold_seconds: thresholdSeconds,
-        is_configured: formattedRoi.length >= 3,
-      };
-
-      const res = await fetch(`${apiUrl}/api/cameras/${selectedCamera}/config`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-
-      if (res.ok) {
-        setStreamKey(Date.now());
-        if (formattedRoi.length >= 3) {
-          toast.success(`Zona ROI untuk ${currentCamera.dbName} berhasil disimpan dan aktif secara realtime!`);
-        } else {
-          toast.info(`Zona ROI untuk ${currentCamera.dbName} telah dinonaktifkan (kosong).`);
-        }
-      } else {
-        toast.error("Gagal menyimpan konfigurasi ke backend.");
-      }
-    } catch (err) {
-      console.error("Gagal menyimpan konfigurasi ROI:", err);
+      console.error("Gagal menyimpan threshold:", err);
       toast.error("Terjadi kesalahan koneksi ke backend.");
     } finally {
-      setIsSaving(false);
+      setIsSavingThreshold(false);
     }
   };
+
+  const handleCancelThreshold = () => {
+    setThresholdInput(String(savedThreshold));
+  };
+
+  const totalVertices = polygons.reduce((acc, p) => acc + p.length, 0);
 
   return (
     <div className="flex h-screen w-full bg-[#f4f7fc] text-slate-800 font-sans overflow-hidden">
-      {/* SIDEBAR MODULAR */}
       <Sidebar />
 
-      {/* KONTEN UTAMA */}
       <div className="flex-1 flex flex-col h-screen overflow-y-auto">
-        <main className="p-8 space-y-6 max-w-7xl w-full mx-auto">
-          {/* BARIS HEADER: JUDUL + SUBJUDUL DI KIRI, PROFILE DI KANAN */}
-          <div className="flex items-start justify-between gap-4">
+        <main className="p-4 sm:p-6 lg:p-8 pb-24 md:pb-8 space-y-6 max-w-7xl w-full mx-auto">
+          {/* BARIS HEADER: JUDUL + SUBJUDUL DI KIRI, PROFILE MENGAMBANG DI KANAN ATAS */}
+          <div className="flex items-start justify-between gap-4 pr-14 sm:pr-72">
             <div>
               <div className="flex items-center gap-2.5 flex-wrap">
                 <h1 className="text-2xl font-semibold text-slate-900 tracking-tight leading-tight">
                   Zona &amp; Durasi Pemantauan
                 </h1>
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
-                  Dishub Kota Bogor
-                </span>
               </div>
               <p className="text-xs text-slate-500 mt-1 max-w-2xl">
-                Atur poligon Region of Interest (ROI) secara interaktif langsung pada live stream CCTV serta batas toleransi ngetem.
+                Atur batas zona Region of Interest (ROI) dan batas toleransi waktu ngetem.
               </p>
             </div>
             <UserProfileMenu />
           </div>
 
-          {/* TOMBOL NAVIGASI KE DASHBOARD */}
-          <div className="flex items-center justify-end">
-            <button
-              type="button"
-              onClick={() => router.push("/dashboard")}
-              className="px-4 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
-            >
-              Lihat di Dashboard
-            </button>
-          </div>
-
-          {/* 3 STATS CARDS (MATCHING COMMAND CENTER HARMONY) */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
-              <span className="text-xs font-semibold text-slate-500 block">
-                CCTV Aktif Terpilih
-              </span>
-              <span className="text-xl font-semibold text-slate-900 mt-1 block truncate">
-                {currentCamera.dbName}
-              </span>
-              <span className="text-[11px] text-slate-400 font-medium mt-1 block">
-                Sektor {currentCamera.sub} • 1 FPS Throttled
-              </span>
-              <Video className="absolute -bottom-2 -right-2 w-20 h-20 text-blue-500/50 pointer-events-none" />
-            </div>
-
-            <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
-              <span className="text-xs font-semibold text-slate-500 block">
-                Status Zona ROI
-              </span>
-              <div className="flex items-baseline gap-2 mt-1">
-                <span className={`text-xl font-semibold ${isPolygonClosed ? "text-emerald-600" : "text-amber-500"}`}>
-                  {isPolygonClosed ? "Terkonfigurasi" : "Belum Ada Zona"}
-                </span>
-              </div>
-              <span className="text-[11px] text-slate-400 font-medium mt-1 block">
-                {points.length} Titik Simpul Terkunci
-              </span>
-              <ShieldCheck className="absolute -bottom-2 -right-2 w-20 h-20 text-emerald-500/50 pointer-events-none" />
-            </div>
-
-            <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
-              <span className="text-xs font-semibold text-slate-500 block">
-                Ambang Batas Toleransi
-              </span>
-              <div className="flex items-baseline gap-2 mt-1">
-                <span className="text-3xl font-semibold text-red-600">
-                  {thresholdSeconds}
-                </span>
-                <span className="text-xs font-medium text-slate-500">Detik</span>
-              </div>
-              <span className="text-[11px] text-slate-400 font-medium mt-1 block">
-                Batas wajar ngetem angkot
-              </span>
-              <Clock className="absolute -bottom-2 -right-2 w-20 h-20 text-amber-500/50 pointer-events-none" />
-            </div>
-          </div>
-
-          {/* TAB PEMILIH KAMERA CCTV (Rubber Segment) */}
-          <div className="border-b border-slate-200/80 pb-3 overflow-x-auto">
+          {/* TAB PEMILIH KAMERA CCTV (DISAMAKAN DENGAN PANTAU CCTV: AKTIF BIRU) */}
+          <div className="flex items-center justify-start overflow-x-auto pb-1">
             <RubberSegment
+              variant="blue"
               options={CAMERAS.map((cam) => ({
                 value: cam.code,
-                label: cam.name,
-                icon: <Video className="w-3.5 h-3.5" />,
+                label: cam.label,
               }))}
               value={selectedCamera}
               onChange={(code) => setSelectedCamera(code)}
@@ -557,115 +699,157 @@ export default function ZonesPage() {
             />
           </div>
 
-          {/* WORKSPACE AREA: KIRI (CANVAS INTERAKTIF) | KANAN (PANEL PENGATURAN) */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* KOLOM KIRI (8/12): KANVAS VIDEO & POLIGON ROI */}
+          {/* WORKSPACE AREA: KIRI (8/12 KANVAS VIDEO) | KANAN (4/12 THRESHOLD & PANDUAN) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* KOLOM KIRI (8/12): LOKASI + 3 TOMBOL AKSI + STREAM CANVAS + SIMPAN PERUBAHAN */}
             <div className="lg:col-span-8 flex flex-col gap-3">
               <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 flex flex-col gap-3">
-                {/* Header Kanvas: Status & Indikator Mode */}
-                <div className="flex items-center justify-between flex-wrap gap-2 text-xs">
-                  <div className="flex items-center gap-2">
+                {/* BARIS ATAS STREAM: NAMA LOKASI DI KIRI, 3 TOMBOL (TAMBAH, EDIT, HAPUS) DI KANAN */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2 text-xs flex-wrap">
                     <span className="font-semibold text-slate-800 flex items-center gap-1.5">
                       <MapPin className="w-3.5 h-3.5 text-blue-600" />
                       {currentCamera.dbName}
                     </span>
-                    <span className="text-[10px] text-slate-400">• Sektor {currentCamera.sub}</span>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    {isDrawing && !isPolygonClosed && (
-                      <span className="px-2.5 py-0.5 rounded-full bg-red-50 text-red-600 border border-red-200 font-semibold text-[10px] animate-pulse">
-                        ● Mode Menggambar ({points.length} Titik Terkunci)
-                      </span>
-                    )}
-
-                    {isPolygonClosed && points.length >= 3 && (
-                      <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold text-[10px] flex items-center gap-1">
-                        <CheckCircle2 className="w-3 h-3" /> Zona Poligon Aktif ({points.length} Titik)
-                      </span>
-                    )}
-
-                    {points.length === 0 && !isDrawing && (
-                      <span className="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-semibold text-[10px] flex items-center gap-1">
-                        <AlertTriangle className="w-3 h-3" /> Belum Ada Zona ROI
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* AREA KANVAS GAMBAR (ASPECT RATIO 16:9) */}
-                <div
-                  ref={containerRef}
-                  className="relative w-full aspect-video rounded-xl overflow-hidden bg-slate-950 border border-slate-200 select-none shadow-inner"
-                >
-                  {/* Layer 1: Background Live Stream Aktual */}
-                  {!streamError ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      key={streamKey}
-                      src={`${apiUrl}/api/stream/${selectedCamera}?t=${streamKey}`}
-                      alt="CCTV Stream Live"
-                      className="absolute inset-0 w-full h-full object-cover pointer-events-none"
-                      onError={() => setStreamError(true)}
-                    />
-                  ) : (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center text-slate-500 text-xs">
-                      <Video className="w-8 h-8 text-slate-600 mb-2" />
-                      <span>Stream Offline atau Fallback Video</span>
-                    </div>
-                  )}
-
-                  {/* Layer 2: Interactive HTML5 Canvas */}
-                  <canvas
-                    ref={canvasRef}
-                    onClick={handleCanvasClick}
-                    onMouseMove={handleMouseMove}
-                    onMouseLeave={handleMouseLeave}
-                    className={`absolute inset-0 w-full h-full z-10 ${
-                      isDrawing ? "cursor-crosshair" : "cursor-default"
-                    }`}
-                  />
-
-                  {/* Layer 3: HUD Petunjuk Layar */}
-                  <div className="absolute top-3 left-3 z-20 pointer-events-none">
-                    <span className="bg-slate-950/80 backdrop-blur-xs text-white text-[10px] font-semibold px-2.5 py-1 rounded-md border border-slate-700/80 shadow-xs flex items-center gap-1.5">
-                      <span className={`w-2 h-2 rounded-full ${isDrawing ? "bg-red-500 animate-pulse" : isPolygonClosed ? "bg-emerald-400" : "bg-amber-400"}`} />
-                      {isDrawing
-                        ? "Klik untuk kunci titik baru • Arahkan kembali ke Titik 1 untuk menutup poligon"
-                        : isPolygonClosed
-                        ? "Poligon Terkunci • Terapkan perubahan dengan tombol Simpan"
-                        : "Klik tombol 'Buat Poligon Baru' di kanan untuk menggambar"}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Toolbar Tombol Aksi Kanvas */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100">
-                  <div className="flex items-center gap-2">
+                  {/* 3 TOMBOL AKSI POLIGON DI ATAS STREAM */}
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={handleStartDrawing}
-                      className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-2xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                      onClick={handleToggleAddPolygon}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
+                        editorMode === "draw"
+                          ? "bg-blue-600 text-white shadow-xs"
+                          : "bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100"
+                      }`}
                     >
-                      <Edit3 className="w-3.5 h-3.5" />
-                      <span>{points.length > 0 ? "Gambar Ulang Poligon" : "Buat Poligon Baru"}</span>
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{editorMode === "draw" ? "Batal" : "Tambah Poligon"}</span>
                     </button>
 
-                    {isDrawing && points.length >= 3 && !isPolygonClosed && (
+                    <button
+                      type="button"
+                      onClick={handleToggleEditPoints}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
+                        editorMode === "edit"
+                          ? "bg-yellow-500 text-white shadow-xs"
+                          : "bg-yellow-50 text-yellow-700 border border-yellow-300 hover:bg-yellow-100"
+                      }`}
+                    >
+                      <Move className="w-3.5 h-3.5" />
+                      <span>{editorMode === "edit" ? "Selesai Edit" : "Edit Titik"}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleToggleDeleteMode}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
+                        editorMode === "delete"
+                          ? "bg-red-600 text-white shadow-xs"
+                          : "bg-red-50/70 text-red-600 border border-red-200 hover:bg-red-100"
+                      }`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>{editorMode === "delete" ? "Batal Hapus" : "Hapus Poligon"}</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* AREA KANVAS GAMBAR (RASIO ASLI KAMERA AGAR KOORDINAT PRESISI 1:1 TANPA CROP) */}
+                <div className="w-full flex justify-center bg-slate-950 rounded-xl overflow-hidden border border-slate-200 shadow-inner">
+                  <div
+                    className="relative w-full max-h-[540px] select-none"
+                    style={{
+                      aspectRatio: `${camResolution.w} / ${camResolution.h}`,
+                    }}
+                  >
+                    {!streamError ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        key={streamKey}
+                        src={streamKey > 0 ? `${apiUrl}/api/stream/${selectedCamera}?t=${streamKey}` : `${apiUrl}/api/stream/${selectedCamera}`}
+                        alt="CCTV Stream Live"
+                        className="absolute inset-0 w-full h-full object-fill pointer-events-none"
+                        onError={() => setStreamError(true)}
+                      />
+                    ) : (
+                      <div className="absolute inset-0 flex flex-col items-center justify-center text-slate-500 text-xs">
+                        <Video className="w-8 h-8 text-slate-600 mb-2" />
+                        <span>Stream Offline atau Fallback Video</span>
+                      </div>
+                    )}
+
+                    {/* Layer Interaktif Canvas */}
+                    <canvas
+                      ref={canvasRef}
+                      onPointerDown={handlePointerDown}
+                      onPointerMove={handlePointerMove}
+                      onPointerUp={handlePointerUp}
+                      onPointerLeave={handlePointerLeave}
+                      className={`absolute inset-0 w-full h-full z-10 touch-none ${
+                        editorMode === "draw"
+                          ? "cursor-crosshair"
+                          : editorMode === "edit"
+                          ? draggingVertex
+                            ? "cursor-grabbing"
+                            : "cursor-grab"
+                          : editorMode === "delete"
+                          ? "cursor-pointer"
+                          : "cursor-default"
+                      }`}
+                    />
+
+                    {/* HUD Status Mode di Pojok Kiri Atas Video */}
+                    <div className="absolute top-3 left-3 z-20 pointer-events-none">
+                      <span className="bg-slate-950/80 backdrop-blur-xs text-white text-[10px] font-semibold px-2.5 py-1 rounded-md border border-slate-700/80 shadow-xs flex items-center gap-1.5">
+                        <span
+                          className={`w-2 h-2 rounded-full ${
+                            editorMode === "draw"
+                              ? "bg-blue-400 animate-pulse"
+                              : editorMode === "edit"
+                              ? "bg-amber-400 animate-pulse"
+                              : editorMode === "delete"
+                              ? "bg-red-500 animate-pulse"
+                              : polygons.length > 0
+                              ? "bg-emerald-400"
+                              : "bg-amber-400"
+                          }`}
+                        />
+                        {editorMode === "draw"
+                          ? "Mode Gambar: Klik titik baru • Klik kembali ke T1 untuk menutup"
+                          : editorMode === "edit"
+                          ? "Mode Edit Titik: Seret titik simpul biru untuk menggeser posisi"
+                          : editorMode === "delete"
+                          ? "Mode Hapus: Klik area poligon yang ingin dihapus"
+                          : hasPolygonChanges
+                          ? "Ada perubahan zona belum disimpan"
+                          : polygons.length > 0
+                          ? "Zona ROI sinkron dengan model deteksi"
+                          : "Klik 'Tambah Poligon' di atas untuk membuat zona ROI"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* BARIS BAWAH STREAM: KONTROL GAMBAR (KIRI) & SIMPAN PERUBAHAN (KANAN, HANYA JIKA BERUBAH) */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100 min-h-[36px]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {editorMode === "draw" && draftPoints.length >= 3 && (
                       <button
                         type="button"
-                        onClick={handleClosePolygon}
+                        onClick={handleCloseDraftPolygon}
                         className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-2xs transition-colors flex items-center gap-1.5 cursor-pointer"
                       >
                         <Check className="w-3.5 h-3.5" />
-                        <span>Tutup Poligon</span>
+                        <span>Tutup Poligon ({draftPoints.length} Titik)</span>
                       </button>
                     )}
 
-                    {isDrawing && points.length > 0 && !isPolygonClosed && (
+                    {editorMode === "draw" && draftPoints.length > 0 && (
                       <button
                         type="button"
-                        onClick={handleUndoPoint}
+                        onClick={() => setDraftPoints((prev) => prev.slice(0, -1))}
                         className="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
                       >
                         <Undo2 className="w-3.5 h-3.5" />
@@ -673,134 +857,193 @@ export default function ZonesPage() {
                       </button>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={handleResetPolygon}
-                      title="Kosongkan titik kanvas dan hapus zona ROI pada kamera ini"
-                      className="px-3 py-1.5 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Kosongkan / Hapus Zona</span>
-                    </button>
+                    {editorMode !== "draw" && (
+                      <span className="text-[11px] font-medium text-slate-500">
+                        {polygons.length > 0
+                          ? `${polygons.length} poligon aktif (${totalVertices} node)`
+                          : "Belum ada poligon ROI terdaftar pada kamera ini"}
+                      </span>
+                    )}
                   </div>
 
-                  <span className="text-[11px] font-sans font-semibold text-slate-400">
-                    {points.length} Node Simpul {isPolygonClosed ? "(Tertutup)" : "(Terbuka)"}
-                  </span>
+                  {hasPolygonChanges && (
+                    <div className="flex items-center gap-2 ml-auto">
+                      <button
+                        type="button"
+                        disabled={isSavingRoi}
+                        onClick={() => {
+                          setPolygons(savedPolygons);
+                          setDraftPoints([]);
+                          setEditorMode("idle");
+                        }}
+                        className="px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs font-semibold transition-colors cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSavingRoi || draftPoints.length > 0}
+                        onClick={handleSavePolygons}
+                        className="px-4 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        <span>{isSavingRoi ? "Menyimpan..." : "Simpan Perubahan"}</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
 
-            {/* KOLOM KANAN (4/12): PANEL PENGATURAN DURASI & SIMPAN */}
+            {/* KOLOM KANAN (4/12): THRESHOLD INPUT DINAMIS & PANDUAN RINGKAS */}
             <div className="lg:col-span-4 flex flex-col gap-4">
-              {/* Card 1: Pengaturan Ambang Batas Waktu */}
+              {/* Card 1: Pengaturan Ambang Batas Waktu (Kolom Input) */}
               <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 space-y-4">
                 <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
                   <Clock className="w-4 h-4 text-blue-600" />
-                  <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-900">
+                  <h2 className="text-xs font-semibold tracking-wider text-slate-900">
                     Ambang Batas Waktu Ngetem
                   </h2>
                 </div>
 
                 <div className="space-y-3">
-                  <div className="flex items-baseline justify-between">
-                    <span className="text-xs text-slate-500">Toleransi Maksimal:</span>
-                    <span className="text-2xl font-sans font-semibold font-semibold text-red-600">
-                      {thresholdSeconds} <span className="text-xs text-slate-400">Detik</span>
+                  <label
+                    htmlFor="threshold-input"
+                    className="text-xs font-medium text-slate-600 block"
+                  >
+                    Toleransi Maksimal
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="threshold-input"
+                      type="number"
+                      min={10}
+                      max={600}
+                      value={thresholdInput}
+                      onChange={(e) => setThresholdInput(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                    <span className="text-xs font-semibold text-slate-500 shrink-0">
+                      Detik
                     </span>
                   </div>
 
-                  {/* Slider Durasi */}
-                  <input
-                    type="range"
-                    min={30}
-                    max={180}
-                    step={5}
-                    value={thresholdSeconds}
-                    onChange={(e) => setThresholdSeconds(Number(e.target.value))}
-                    className="w-full accent-blue-600 cursor-pointer"
-                  />
-
-                  <div className="flex justify-between text-[10px] font-sans font-semibold text-slate-400">
-                    <span>30s (Ketat)</span>
-                    <span>60s (Standar BTM)</span>
-                    <span>180s (Longgar)</span>
-                  </div>
-
-                  <p className="text-[11px] text-slate-500 leading-relaxed bg-slate-50 p-2.5 rounded-xl border border-slate-100">
-                    Kendaraan yang berhenti di dalam zona poligon melebihi batas ini akan otomatis tercatat sebagai pelanggaran loitering dan bukti foto akan dikirim ke antrean verifikasi.
-                  </p>
+                  {hasThresholdChanges && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={isSavingThreshold || !isThresholdValid}
+                        onClick={handleSaveThreshold}
+                        className="flex-1 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        <span>{isSavingThreshold ? "Menyimpan..." : "Simpan"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSavingThreshold}
+                        onClick={handleCancelThreshold}
+                        className="px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs font-semibold transition-colors cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* Card 2: Petunjuk Gambar Poligon */}
+              {/* Card 2: Panduan Mengelola Zona ROI (Bersih tanpa tombol redundan) */}
               <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-5 space-y-3">
                 <div className="flex items-center gap-2">
                   <Info className="w-4 h-4 text-amber-500" />
                   <h3 className="text-xs font-semibold text-slate-900">
-                    Panduan Membuat Poligon
+                    Panduan Zona ROI
                   </h3>
                 </div>
 
                 <ul className="text-xs text-slate-600 space-y-2 leading-relaxed">
                   <li className="flex items-start gap-2">
                     <span className="font-semibold text-blue-600">1.</span>
-                    <span>Klik <strong>Buat Poligon Baru</strong> untuk mengaktifkan mode gambar.</span>
+                    <span>
+                      <strong>Tambah Poligon:</strong> Klik titik sudut area rawan ngetem hingga kembali ke Titik 1. Anda dapat menambahkan lebih dari 1 poligon per kamera.
+                    </span>
                   </li>
                   <li className="flex items-start gap-2">
                     <span className="font-semibold text-blue-600">2.</span>
-                    <span>Klik titik awal di bahu jalan $\rightarrow$ Titik 1 akan terkunci.</span>
+                    <span>
+                      <strong>Edit Titik:</strong> Aktifkan mode ini lalu seret titik simpul biru untuk menggeser sudut poligon tanpa menggambar ulang.
+                    </span>
                   </li>
                   <li className="flex items-start gap-2">
                     <span className="font-semibold text-blue-600">3.</span>
-                    <span>Gerakkan mouse untuk melihat garis panduan elastis, lalu klik titik-titik sudut berikutnya.</span>
+                    <span>
+                      <strong>Hapus Poligon:</strong> Pilih mode hapus, lalu klik area poligon yang ingin dihapus dan konfirmasi pada pop-up.
+                    </span>
                   </li>
                   <li className="flex items-start gap-2">
                     <span className="font-semibold text-blue-600">4.</span>
-                    <span>Klik kembali tepat ke <strong>Titik 1</strong> untuk mengunci dan menutup poligon.</span>
+                    <span>
+                      <strong>Simpan Perubahan:</strong> Tombol simpan muncul di kanan bawah stream setelah ada perubahan dan langsung menyinkronkan model deteksi.
+                    </span>
                   </li>
                 </ul>
-              </div>
-
-              {/* Tombol Simpan Konfigurasi & Reset */}
-              <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 flex flex-col gap-2.5">
-                <button
-                  type="button"
-                  disabled={isSaving || (isDrawing && !isPolygonClosed)}
-                  onClick={handleSaveConfig}
-                  className="w-full py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-semibold text-xs shadow-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <Save className="w-4 h-4" />
-                  <span>{isSaving ? "Menyimpan ke Backend..." : "Simpan Konfigurasi Zona ROI"}</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={isSaving}
-                  onClick={handleResetPolygon}
-                  className="w-full py-2.5 rounded-xl border border-red-200 hover:bg-red-50 text-red-600 font-semibold text-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Hapus / Kosongkan Zona Kamera Ini</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={isSaving}
-                  onClick={handleResetAllCameras}
-                  className="w-full py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-500 font-medium text-[11px] transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <span>Reset Seluruh 3 CCTV ke Default (Kosong)</span>
-                </button>
-
-                <p className="text-[10px] text-slate-400 text-center mt-1">
-                  Perubahan akan langsung aktif secara realtime tanpa perlu restart server.
-                </p>
               </div>
             </div>
           </div>
         </main>
       </div>
+
+      {/* MODAL VALIDASI HAPUS POLIGON */}
+      {deleteConfirmIdx !== null && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setDeleteConfirmIdx(null)}
+        >
+          <div
+            className="bg-white rounded-2xl max-w-sm w-full border border-slate-200 shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+              <div className="flex items-center gap-2.5 text-red-600">
+                <Trash2 className="w-5 h-5" />
+                <h3 className="font-semibold text-slate-900 text-base">
+                  Hapus Poligon ROI #{deleteConfirmIdx + 1}?
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmIdx(null)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Poligon ROI #{deleteConfirmIdx + 1} pada <strong>{currentCamera.dbName}</strong> akan dihapus dari kanvas. Jangan lupa klik <strong>Simpan Perubahan</strong> setelahnya agar model AI berhenti memantau area tersebut.
+              </p>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setDeleteConfirmIdx(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmDeletePolygon}
+                  className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-xs font-semibold text-white shadow-xs cursor-pointer"
+                >
+                  Ya, Hapus Poligon
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

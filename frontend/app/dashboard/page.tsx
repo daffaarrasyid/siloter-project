@@ -16,6 +16,7 @@ import {
   Video,
   X,
   Maximize2,
+  Minimize2,
   MapPin,
   ChevronDown,
   Volume2,
@@ -23,6 +24,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { playAlertChime } from "@/lib/audio";
+import { shouldProcessAlert } from "@/lib/alert-dedup";
 import { GlideSelect } from "@/components/ui/glide-select";
 import { RubberSegment } from "@/components/ui/rubber-segment";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -61,8 +63,13 @@ export default function DashboardPage() {
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
   const soundEnabledRef = useRef<boolean>(true);
 
-  // State periode filter statistik (Hari Ini default, Minggu Ini, Bulan Ini, Semua Waktu)
+  // State periode & kamera filter statistik
   const [statsPeriod, setStatsPeriod] = useState<"today" | "week" | "month" | "all">("today");
+  const [statsCamera, setStatsCamera] = useState<string>("all");
+
+  // State filter log pelanggaran terbaru (tanpa paginasi)
+  const [logLimit, setLogLimit] = useState<string>("5");
+  const [logCamera, setLogCamera] = useState<string>("all");
 
   // State statistik KPI terintegrasi (dimuat dari backend API)
   const [stats, setStats] = useState({
@@ -106,9 +113,10 @@ export default function DashboardPage() {
       console.warn("Backend camera configs offline:", e);
     }
 
-    // 2. Fetch Stats Real-time dengan filter periode dinamis
+    // 2. Fetch Stats Real-time dengan filter periode & kamera dinamis
     try {
-      const statsRes = await fetch(`${apiUrl}/api/events/summary/stats?period=${statsPeriod}`);
+      const camQuery = statsCamera && statsCamera !== "all" ? `&camera_code=${statsCamera}` : "";
+      const statsRes = await fetch(`${apiUrl}/api/events/summary/stats?period=${statsPeriod}${camQuery}`);
       if (statsRes.ok) {
         const statsJson = await statsRes.json();
         setStats({
@@ -180,14 +188,12 @@ export default function DashboardPage() {
     }, 10000);
 
     return () => clearInterval(interval);
-  }, []);
-
-  // Re-fetch saat filter periode statistik diubah
-  useEffect(() => {
-    loadBackendData();
-  }, [statsPeriod]);
+  }, [statsPeriod, statsCamera]);
 
   // Listen to WebSocket real-time loitering alerts (Item 6 & 10)
+  const seenEventIdsRef = useRef<Map<string, number>>(new Map());
+  const seenTrackAlertsRef = useRef<Map<string, number>>(new Map());
+
   useEffect(() => {
     let ws: WebSocket | null = null;
     try {
@@ -231,6 +237,9 @@ export default function DashboardPage() {
                 : prev
             );
           } else if (data && (data.event_type === "loitering_alert" || (!data.event_type && data.event_id))) {
+            if (!shouldProcessAlert(seenEventIdsRef.current, seenTrackAlertsRef.current, data)) {
+              return;
+            }
             const camName = data.camera_name || (
               data.camera_code === "empang" ? "Jl. Djuanda - Empang" :
               data.camera_code === "surken" ? "Jl. Djuanda - Suryakencana" :
@@ -338,267 +347,182 @@ export default function DashboardPage() {
       {/* AREA KONTEN UTAMA */}
       <div className="flex-1 flex flex-col h-screen overflow-y-auto">
         {/* CONTAINER BODY DASHBOARD */}
-        <main className="p-8 space-y-5 max-w-7xl w-full mx-auto">
-          {/* BARIS HEADER: JUDUL + SUBJUDUL DI KIRI, PROFILE DI KANAN (sejajar margin sidebar) */}
-          <div className="flex items-start justify-between gap-4">
+        <main className="p-4 sm:p-6 lg:p-8 pb-24 md:pb-8 space-y-5 max-w-7xl w-full mx-auto">
+          {/* BARIS HEADER: JUDUL + SUBJUDUL DI KIRI, PROFILE MENGAMBANG DI KANAN ATAS */}
+          <div className="flex items-start justify-between gap-4 pr-14 sm:pr-72">
             <div>
               <h1 className="text-2xl font-semibold text-slate-900 tracking-tight leading-tight">
                 Pantau CCTV
               </h1>
               <p className="text-xs text-slate-500 mt-1 max-w-2xl">
-                Pusat kendali dan pengawasan spatio-temporal loitering angkutan umum Kota Bogor secara real-time.
+                Pengawasan loitering angkot kawasan BTM secara real-time.
               </p>
             </div>
             <UserProfileMenu />
           </div>
 
-          {/* BARIS SWITCHER CCTV */}
-          <div className="flex items-center justify-left">
-            {/* TOGGLE PERGANTIAN CCTV BERSIH (Rubber Segment) */}
-            <RubberSegment
-              options={CAMERAS_LIST.map((cam) => ({
-                value: cam.code,
-                label: cam.label,
-              }))}
-              value={selectedCamera}
-              onChange={(newCam) => {
-                setSelectedCamera(newCam);
-                localStorage.setItem("siloter_selected_camera", newCam);
-                const found = CAMERAS_LIST.find((c) => c.code === newCam);
-                if (found) toast.info(`Beralih ke pemantauan ${found.label}`);
-              }}
-              size="md"
-            />
-          </div>
+          {/* ===================================================================
+              SECTION 1: PILIHAN CCTV (AKTIF BIRU) + STREAM VIDEO FULL WIDTH
+              =================================================================== */}
+          <section className="flex flex-col gap-3">
+            {/* TOGGLE PERGANTIAN CCTV (Active Blue Pill) */}
+            <div className="flex items-center justify-start overflow-x-auto pb-0.5">
+              <RubberSegment
+                variant="blue"
+                options={CAMERAS_LIST.map((cam) => ({
+                  value: cam.code,
+                  label: cam.label,
+                }))}
+                value={selectedCamera}
+                onChange={(newCam) => {
+                  setSelectedCamera(newCam);
+                  localStorage.setItem("siloter_selected_camera", newCam);
+                  const found = CAMERAS_LIST.find((c) => c.code === newCam);
+                  if (found) toast.info(`Beralih ke pemantauan ${found.label}`);
+                }}
+                size="md"
+              />
+            </div>
 
-          {/* GRID LAYOUT: LIVE STREAM CLEAN (7 Cols) & PERINGATAN BARU (5 Cols) */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* KOLOM KIRI (7/12): JENDELA STREAM CCTV BERSIH (Item 5) */}
-            <div className="lg:col-span-7 flex flex-col gap-3">
-              {/* VIDEO PLAYER BERSIH TANPA HUD TOMBOL & OVERLAY RECT (Item 5) */}
-              <div className="relative aspect-video w-full rounded-2xl overflow-hidden bg-slate-950 border border-slate-200 shadow-md select-none">
-                {/* Live Stream MJPEG Image */}
-                <img
-                  src={streamUrl}
-                  alt={`Live feed ${currentCameraObj.fullName}`}
-                  className="w-full h-full object-cover"
-                  onError={(e) => {
-                    (e.target as HTMLImageElement).src = "/placeholder-angkot.jpg";
-                  }}
-                />
+            {/* VIDEO PLAYER FULL WIDTH */}
+            <div className="relative aspect-video w-full max-h-[540px] rounded-2xl overflow-hidden bg-slate-950 border border-slate-200 shadow-md select-none">
+              <img
+                src={streamUrl}
+                alt={`Live feed ${currentCameraObj.fullName}`}
+                className="w-full h-full object-contain"
+                onError={(e) => {
+                  (e.target as HTMLImageElement).src = "/placeholder-angkot.jpg";
+                }}
+              />
 
-                {/* INDIKATOR STATUS ZONA ROI JIKA BELUM ADA */}
-                {(!cameraConfigs[selectedCamera]?.roi_polygon || cameraConfigs[selectedCamera]?.roi_polygon?.length < 3) && (
-                  <div className="absolute top-3 left-3 bg-amber-500/90 backdrop-blur-xs text-slate-950 text-[10px] font-semibold px-2.5 py-1 rounded-md shadow-md flex items-center gap-1.5 border border-amber-400 pointer-events-none">
-                    <AlertTriangle className="w-3 h-3 text-slate-950" />
-                    <span>Zona ROI Belum Dikonfigurasi</span>
-                  </div>
+              {/* INDIKATOR STATUS ZONA ROI JIKA BELUM ADA */}
+              {!(
+                cameraConfigs[selectedCamera]?.is_configured &&
+                Array.isArray(cameraConfigs[selectedCamera]?.roi_polygon) &&
+                cameraConfigs[selectedCamera]?.roi_polygon?.length > 0
+              ) && (
+                <div className="absolute top-3 left-3 bg-amber-500/90 backdrop-blur-xs text-slate-950 text-[10px] font-semibold px-2.5 py-1 rounded-md shadow-md flex items-center gap-1.5 border border-amber-400 pointer-events-none">
+                  <AlertTriangle className="w-3 h-3 text-slate-950" />
+                  <span>Zona ROI Belum Dikonfigurasi</span>
+                </div>
+              )}
+
+              {/* TOMBOL PERBESAR VIDEO CCTV (ICON ONLY) */}
+              <button
+                type="button"
+                onClick={() => setIsFullscreenCctv(true)}
+                className="absolute bottom-3 right-3 bg-slate-900/80 hover:bg-slate-900 backdrop-blur-md text-white p-2.5 rounded-xl border border-slate-700/70 shadow-md flex items-center justify-center transition-all hover:scale-105 active:scale-95 cursor-pointer"
+                title="Perbesar Layar CCTV"
+                aria-label="Perbesar Layar CCTV"
+              >
+                <Maximize2 className="w-4 h-4 text-slate-200" />
+              </button>
+            </div>
+
+            {/* KETERANGAN TITIK CCTV DI BAWAH PLAYER */}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 px-1">
+              <span className="flex items-center gap-1.5 font-semibold text-slate-700">
+                <MapPin className="w-3.5 h-3.5 text-blue-600" />
+                {currentCameraObj.dbName}
+              </span>
+
+              <div>
+                {cameraConfigs[selectedCamera]?.is_configured &&
+                Array.isArray(cameraConfigs[selectedCamera]?.roi_polygon) &&
+                cameraConfigs[selectedCamera]?.roi_polygon?.length > 0 ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                    Zona ROI Aktif ({cameraConfigs[selectedCamera]?.threshold_seconds || 60}s)
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => router.push("/zones")}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition-colors cursor-pointer"
+                  >
+                    <AlertTriangle className="w-3 h-3 text-amber-600" />
+                    <span>Belum Ada Zona ROI • <span className="underline font-semibold">Atur di Menu Zona</span></span>
+                  </button>
                 )}
-
-                {/* TOMBOL PERBESAR VIDEO CCTV */}
-                <button
-                  type="button"
-                  onClick={() => setIsFullscreenCctv(true)}
-                  className="absolute bottom-3 right-3 bg-slate-900/80 hover:bg-slate-900 backdrop-blur-md text-white text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-700/70 shadow-md flex items-center gap-1.5 transition-all hover:scale-105 active:scale-95 cursor-pointer"
-                  title="Perbesar Layar CCTV"
-                >
-                  <Maximize2 className="w-3.5 h-3.5 text-slate-200" />
-                  <span>Perbesar</span>
-                </button>
-              </div>
-
-              {/* KETERANGAN TITIK CCTV DI BAWAH PLAYER (Sesuai Database - Revisi Item 5) */}
-              <div className="flex items-center justify-between text-xs text-slate-500 px-1">
-                <span className="flex items-center gap-1.5 font-semibold text-slate-700">
-                  <MapPin className="w-3.5 h-3.5 text-blue-600" />
-                  {currentCameraObj.dbName}
-                </span>
-
-                <div>
-                  {cameraConfigs[selectedCamera]?.roi_polygon && cameraConfigs[selectedCamera]?.roi_polygon?.length >= 3 ? (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                      Zona ROI Aktif ({cameraConfigs[selectedCamera]?.threshold_seconds || 60}s)
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => router.push("/zones")}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 transition-colors cursor-pointer"
-                    >
-                      <AlertTriangle className="w-3 h-3 text-amber-600" />
-                      <span>Belum Ada Zona ROI • <span className="underline font-semibold">Atur di Menu Zona</span></span>
-                    </button>
-                  )}
-                </div>
               </div>
             </div>
-
-            {/* KOLOM KANAN (5/12): FEED PERINGATAN BARU (REAL-TIME HITL) */}
-            <div className="lg:col-span-5 flex flex-col gap-3">
-              <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2">
-                    <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse" />
-                    <h2 className="text-xs font-semibold text-slate-900">
-                      Peringatan Baru
-                    </h2>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = !soundEnabled;
-                        setSoundEnabled(next);
-                        soundEnabledRef.current = next;
-                        localStorage.setItem("siloter_sound_enabled", String(next));
-                        if (next) playAlertChime();
-                        toast.info(next ? "Suara alarm diaktifkan." : "Suara alarm dinonaktifkan (mute).");
-                      }}
-                      title={soundEnabled ? "Suara Alarm Aktif (Klik untuk mute)" : "Suara Alarm Nonaktif (Klik untuk bunyikan)"}
-                      className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 transition-colors cursor-pointer flex items-center gap-1"
-                    >
-                      {soundEnabled ? (
-                        <Volume2 className="w-3.5 h-3.5 text-blue-600" />
-                      ) : (
-                        <VolumeX className="w-3.5 h-3.5 text-slate-400" />
-                      )}
-                      <span className="text-[10px] text-slate-500 font-medium">
-                        {soundEnabled ? "Suara Aktif" : "Mute"}
-                      </span>
-                    </button>
-                    <span className="bg-red-50 text-red-600 text-[10px] font-semibold px-2 py-0.5 rounded-full border border-red-200">
-                      {countPending} Pending
-                    </span>
-                  </div>
-                </div>
-
-                {/* Feed Cards: Input Manual Petugas (HITL) (Item 9) */}
-                <div className="space-y-3 max-h-[360px] overflow-y-auto pr-1">
-                  {events
-                    .filter((ev) => ev.status === "Pending")
-                    .slice(0, 3)
-                    .map((item) => (
-                      <div
-                        key={item.id}
-                        className={`p-3.5 rounded-xl border transition-all ${
-                          item.severity === "critical"
-                            ? "bg-red-50/60 border-red-200"
-                            : "bg-amber-50/60 border-amber-200"
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-sans font-semibold font-semibold text-xs text-slate-900">
-                                {item.plateNumber}
-                              </span>
-                              <span
-                                className={`text-[10px] font-semibold px-1.5 py-0.5 rounded uppercase tracking-wider ${
-                                  item.severity === "critical"
-                                    ? "bg-red-600 text-white"
-                                    : "bg-amber-500 text-white"
-                                }`}
-                              >
-                                {item.durationSeconds}s Ngetem
-                              </span>
-                            </div>
-                            <p className="text-[11px] text-slate-500 mt-1">
-                              {item.trackId} &bull; {item.cameraName}
-                            </p>
-                            {/* Label Input Manual Petugas (HITL) - Item 9 */}
-                            <p className="text-[10px] text-blue-700 font-semibold mt-0.5">
-                              {item.isPlateManual ? "Nomor Polisi (Manual Petugas)" : "Status: Belum Diinput Petugas"}
-                            </p>
-                          </div>
-
-                          <div className="flex flex-col gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => setActiveVerifyEvent(item)}
-                              className="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs shadow-xs transition-colors cursor-pointer"
-                            >
-                              Verifikasi
-                            </button>
-                            {!item.isPlateManual && (
-                              <button
-                                type="button"
-                                onClick={() => setActiveInputPlateEvent(item)}
-                                className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-semibold text-[11px] transition-colors cursor-pointer"
-                              >
-                                Isi Plat
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="mt-2 pt-2 border-t border-slate-200/60 flex items-center justify-between text-[10px] text-slate-400 font-sans font-semibold">
-                          <span>Waktu: {item.timeWib} WIB</span>
-                          <span>Ambang: {item.thresholdSeconds}s (+{Math.max(0, item.durationSeconds - item.thresholdSeconds)}s)</span>
-                        </div>
-                      </div>
-                    ))}
-
-                  {countPending === 0 && (
-                    <div className="py-8 text-center text-xs text-slate-400">
-                      Tidak ada antrean pelanggaran ngetem saat ini.
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          </div>
+          </section>
 
           {/* ===================================================================
-              BARIS 2: 4 KARTU STATISTIK KPI TERINTEGRASI DENGAN FILTER PERIODE
+              SECTION 2: 4 KARTU STATISTIK KPI (FILTER RENTANG WAKTU & CCTV)
               =================================================================== */}
-          <div className="space-y-2.5">
-            {/* DROPDOWN FILTER RENTANG WAKTU (Glide Select) */}
-            <div className="flex items-center gap-2.5">
-              <span className="text-xs font-semibold text-slate-600">Rentang Waktu:</span>
-              <GlideSelect
-                value={statsPeriod}
-                onChange={(val) => setStatsPeriod(val as "today" | "week" | "month" | "all")}
-                options={[
-                  { value: "today", label: "Hari Ini", tag: "24 Jam" },
-                  { value: "week", label: "Minggu Ini", tag: "7 Hari" },
-                  { value: "month", label: "Bulan Ini", tag: "30 Hari" },
-                  { value: "all", label: "Semua Waktu", tag: "Arsip" },
-                ]}
-                size="sm"
-              />
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-slate-600">Rentang Waktu:</span>
+                <GlideSelect
+                  value={statsPeriod}
+                  onChange={(val) => setStatsPeriod(val as "today" | "week" | "month" | "all")}
+                  options={[
+                    { value: "today", label: "Hari Ini" },
+                    { value: "week", label: "Minggu Ini" },
+                    { value: "month", label: "Bulan Ini" },
+                    { value: "all", label: "Semua Waktu" },
+                  ]}
+                  size="sm"
+                />
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-slate-600">CCTV:</span>
+                <GlideSelect
+                  value={statsCamera}
+                  onChange={(val) => setStatsCamera(val)}
+                  options={[
+                    { value: "all", label: "Semua CCTV" },
+                    { value: "empang", label: "Jl. Djuanda - Empang", tag: "CCTV 01" },
+                    { value: "surken", label: "Jl. Djuanda - Suryakencana", tag: "CCTV 02" },
+                    { value: "balaikota", label: "Jl. Djuanda - Balaikota", tag: "CCTV 03" },
+                  ]}
+                  size="sm"
+                />
+              </div>
             </div>
 
             {/* Grid 4 Kartu KPI */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {/* Card 1: Angkot (Judul Berubah Dinamis Mengikuti Rentang Waktu) */}
-              <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
-                <span className="text-xs font-semibold text-slate-500 block">
-                  {statsPeriod === "today"
-                    ? "Angkot Hari Ini"
-                    : statsPeriod === "week"
-                    ? "Angkot Minggu Ini"
-                    : statsPeriod === "month"
-                    ? "Angkot Bulan Ini"
-                    : "Angkot Semua Waktu"}
-                </span>
+              {/* Card 1: Angkot */}
+              <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs flex flex-col justify-between">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-500">
+                    {statsPeriod === "today"
+                      ? "Angkot Hari Ini"
+                      : statsPeriod === "week"
+                      ? "Angkot Minggu Ini"
+                      : statsPeriod === "month"
+                      ? "Angkot Bulan Ini"
+                      : "Angkot Semua Waktu"}
+                  </span>
+                  <div className="w-8 h-8 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0">
+                    <Car className="w-4 h-4" />
+                  </div>
+                </div>
                 <div className="flex items-baseline gap-2 mt-1">
                   <span className="text-3xl font-semibold text-slate-900">
                     {stats.totalAngkotToday}
                   </span>
                   <span className="text-xs font-medium text-slate-500">Unit</span>
                 </div>
-                <span className="text-[11px] text-emerald-600 font-semibold mt-1 block">
+                <span className="text-[11px] text-emerald-600 font-semibold mt-1 block truncate">
                   {stats.trendText}
                 </span>
-                <Car className="absolute -bottom-2 -right-2 w-20 h-20 text-blue-500/50 pointer-events-none" />
               </div>
 
               {/* Card 2: Pelanggaran Valid */}
-              <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
-                <span className="text-xs font-semibold text-slate-500 block">
-                  Pelanggaran Valid
-                </span>
+              <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs flex flex-col justify-between">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-500">
+                    Pelanggaran Valid
+                  </span>
+                  <div className="w-8 h-8 rounded-full bg-red-600 text-white flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-4 h-4" />
+                  </div>
+                </div>
                 <div className="flex items-baseline gap-2 mt-1">
                   <span className="text-3xl font-semibold text-red-600">
                     {stats.validViolations}
@@ -608,14 +532,18 @@ export default function DashboardPage() {
                 <span className="text-[11px] text-slate-400 font-medium mt-1 block">
                   Tervalidasi periode ini
                 </span>
-                <AlertTriangle className="absolute -bottom-2 -right-2 w-20 h-20 text-red-500/50 pointer-events-none" />
               </div>
 
               {/* Card 3: Belum Diverifikasi */}
-              <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
-                <span className="text-xs font-semibold text-slate-500 block">
-                  Belum Diverifikasi
-                </span>
+              <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs flex flex-col justify-between">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-500">
+                    Belum Diverifikasi
+                  </span>
+                  <div className="w-8 h-8 rounded-full bg-amber-500 text-white flex items-center justify-center shrink-0">
+                    <Clock className="w-4 h-4" />
+                  </div>
+                </div>
                 <div className="flex items-baseline gap-2 mt-1">
                   <span className="text-3xl font-semibold text-amber-500">
                     {stats.pendingViolations}
@@ -623,16 +551,20 @@ export default function DashboardPage() {
                   <span className="text-xs font-medium text-slate-500">Pending</span>
                 </div>
                 <span className="text-[11px] text-amber-600 font-semibold mt-1 block">
-                  Menunggu review lapangan
+                  Menunggu review petugas
                 </span>
-                <Clock className="absolute -bottom-2 -right-2 w-20 h-20 text-amber-500/50 pointer-events-none" />
               </div>
 
               {/* Card 4: Rata-Rata Durasi Ngetem */}
-              <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
-                <span className="text-xs font-semibold text-slate-500 block">
-                  Rata-Rata Durasi
-                </span>
+              <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs flex flex-col justify-between">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-500">
+                    Rata-Rata Durasi
+                  </span>
+                  <div className="w-8 h-8 rounded-full bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                    <Timer className="w-4 h-4" />
+                  </div>
+                </div>
                 <div className="flex items-baseline gap-2 mt-1">
                   <span className="text-3xl font-semibold text-slate-900">
                     {stats.averageDurationSec}
@@ -640,12 +572,163 @@ export default function DashboardPage() {
                   <span className="text-xs font-medium text-slate-500">Detik</span>
                 </div>
                 <span className="text-[11px] text-slate-400 font-medium mt-1 block">
-                  Batas wajar: maks. 60 detik
+                  Maks. 60 detik
                 </span>
-                <Timer className="absolute -bottom-2 -right-2 w-20 h-20 text-indigo-500/50 pointer-events-none" />
               </div>
             </div>
-          </div>
+          </section>
+
+          {/* ===================================================================
+              SECTION 3: TABEL LOG PELANGGARAN TERBARU (TANPA PAGINASI)
+              =================================================================== */}
+          <section className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse shrink-0" />
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    {logLimit} Pelanggaran Terbaru
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Ringkasan kejadian loitering terbaru dari kamera pengawas
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                {/* Toggle Suara Alarm */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !soundEnabled;
+                    setSoundEnabled(next);
+                    soundEnabledRef.current = next;
+                    localStorage.setItem("siloter_sound_enabled", String(next));
+                    if (next) playAlertChime();
+                    toast.info(next ? "Suara alarm diaktifkan." : "Suara alarm dinonaktifkan (mute).");
+                  }}
+                  title={soundEnabled ? "Suara Alarm Aktif (Klik untuk mute)" : "Suara Alarm Nonaktif (Klik untuk bunyikan)"}
+                  className="px-2.5 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 transition-colors cursor-pointer flex items-center gap-1.5"
+                >
+                  {soundEnabled ? (
+                    <Volume2 className="w-3.5 h-3.5 text-blue-600" />
+                  ) : (
+                    <VolumeX className="w-3.5 h-3.5 text-slate-400" />
+                  )}
+                  <span className="text-[11px] font-medium">
+                    {soundEnabled ? "Suara Aktif" : "Mute"}
+                  </span>
+                </button>
+
+                {/* Filter CCTV Log */}
+                <GlideSelect
+                  value={logCamera}
+                  onChange={(val) => setLogCamera(val)}
+                  options={[
+                    { value: "all", label: "Semua CCTV" },
+                    { value: "empang", label: "Jl. Djuanda - Empang", tag: "CCTV 01" },
+                    { value: "surken", label: "Jl. Djuanda - Suryakencana", tag: "CCTV 02" },
+                    { value: "balaikota", label: "Jl. Djuanda - Balaikota", tag: "CCTV 03" },
+                  ]}
+                  size="sm"
+                />
+
+                {/* Filter Jumlah Data (3, 5, 10) */}
+                <GlideSelect
+                  value={logLimit}
+                  onChange={(val) => setLogLimit(val)}
+                  options={[
+                    { value: "3", label: "3 Data" },
+                    { value: "5", label: "5 Data" },
+                    { value: "10", label: "10 Data" },
+                  ]}
+                  size="sm"
+                />
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-100 bg-slate-50/70 text-xs font-semibold text-slate-600">
+                    <th className="py-3 px-6">Track ID</th>
+                    <th className="py-3 px-6">Nomor Plat</th>
+                    <th className="py-3 px-6">Lokasi</th>
+                    <th className="py-3 px-6">Tanggal dan Waktu</th>
+                    <th className="py-3 px-6">Durasi</th>
+                    <th className="py-3 px-6">Status</th>
+                    <th className="py-3 px-6 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {(() => {
+                    const filteredLogs = events
+                      .filter((ev) => logCamera === "all" || ev.cameraCode === logCamera)
+                      .slice(0, Number(logLimit));
+
+                    if (filteredLogs.length === 0) {
+                      return (
+                        <tr>
+                          <td colSpan={7} className="py-10 text-center text-slate-400 text-xs">
+                            Tidak ada data pelanggaran terbaru untuk filter kamera ini.
+                          </td>
+                        </tr>
+                      );
+                    }
+
+                    return filteredLogs.map((row) => (
+                      <tr
+                        key={row.id}
+                        className="hover:bg-slate-50/80 transition-colors"
+                      >
+                        <td className="py-3.5 px-6 font-sans font-semibold text-slate-800">
+                          {row.trackId}
+                        </td>
+                        <td className="py-3.5 px-6">
+                          <span className="font-sans font-semibold text-slate-900 px-2 py-0.5 rounded bg-slate-100 border border-slate-200">
+                            {row.plateNumber}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-6 font-medium text-slate-700">
+                          {row.cameraName}
+                        </td>
+                        <td className="py-3.5 px-6 font-sans font-semibold text-slate-500 text-xs">
+                          {row.dateWib} &bull; {row.timeWib} WIB
+                        </td>
+                        <td className="py-3.5 px-6 font-sans font-semibold text-red-600">
+                          {row.durationSeconds} Detik
+                        </td>
+                        <td className="py-3.5 px-6">
+                          <span
+                            className={`inline-flex px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold ${
+                              row.status === "Valid"
+                                ? "bg-red-50 text-red-600 border border-red-200"
+                                : row.status === "Invalid"
+                                ? "bg-slate-100 text-slate-600 border border-slate-200"
+                                : "bg-amber-50 text-amber-600 border border-amber-200"
+                            }`}
+                          >
+                            {row.status}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-6 text-right">
+                          <button
+                            type="button"
+                            onClick={() => router.push("/events")}
+                            className="inline-flex items-center justify-center p-2 rounded-xl border border-slate-200 text-slate-600 hover:text-blue-600 hover:bg-blue-50 hover:border-blue-200 transition-colors cursor-pointer"
+                            title="Buka di Halaman Verifikasi"
+                            aria-label={`Verifikasi ${row.trackId}`}
+                          >
+                            <ExternalLink className="w-4 h-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    ));
+                  })()}
+                </tbody>
+              </table>
+            </div>
+          </section>
         </main>
       </div>
 
@@ -686,20 +769,20 @@ export default function DashboardPage() {
                 </div>
               </div>
 
-              <div className="p-3 bg-slate-50 rounded-xl space-y-1 text-xs">
-                <div className="flex justify-between">
+              <div className="py-2.5 border-y border-slate-100 space-y-2 text-xs">
+                <div className="flex justify-between items-center">
                   <span className="text-slate-500">Nomor Polisi:</span>
-                  <span className="font-sans font-semibold font-semibold text-slate-900">
+                  <span className="font-sans font-semibold text-slate-900">
                     {activeVerifyEvent.plateNumber}
                   </span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex justify-between items-center">
                   <span className="text-slate-500">Durasi Henti di ROI:</span>
-                  <span className="font-sans font-semibold font-semibold text-red-600">
+                  <span className="font-sans font-semibold text-red-600">
                     {activeVerifyEvent.durationSeconds} Detik (Batas: 60s)
                   </span>
                 </div>
-                <div className="flex justify-between">
+                <div className="flex justify-between items-center">
                   <span className="text-slate-500">Lokasi:</span>
                   <span className="font-semibold text-slate-800">
                     {activeVerifyEvent.cameraName}
@@ -787,41 +870,17 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* MODAL PERBESAR CCTV POP KE TENGAH DENGAN BACKGROUND BLUR AGAK GELAP */}
+      {/* MODAL PERBESAR CCTV POP KE TENGAH (STREAM MURNI TANPA HEADER, TOMBOL KECILKAN DI TEMPAT YANG SAMA) */}
       {isFullscreenCctv && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 sm:p-6 transition-all animate-in fade-in duration-200"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-3 sm:p-6 transition-all animate-in fade-in duration-200"
           onClick={() => setIsFullscreenCctv(false)}
         >
           <div
-            className="relative w-full max-w-5xl bg-slate-950 rounded-2xl border border-slate-800 shadow-2xl overflow-hidden flex flex-col"
+            className="relative w-full max-w-5xl bg-black rounded-2xl border border-slate-800/80 shadow-2xl overflow-hidden flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Header Modal */}
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-800/80 bg-slate-900/60">
-              <div className="flex items-center gap-2.5">
-                <span className="relative flex h-2.5 w-2.5">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500" />
-                </span>
-                <span className="text-sm font-semibold text-white tracking-tight">
-                  {currentCameraObj.fullName}
-                </span>
-                <span className="text-xs text-slate-400 border-l border-slate-700 pl-2.5">
-                  Live Feed Real-Time
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsFullscreenCctv(false)}
-                className="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
-                title="Tutup (Esc)"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Video Container */}
+            {/* Video Container murni tanpa header */}
             <div className="relative aspect-video w-full bg-black flex items-center justify-center">
               <img
                 src={streamUrl}
@@ -831,6 +890,16 @@ export default function DashboardPage() {
                   (e.target as HTMLImageElement).src = "/placeholder-angkot.jpg";
                 }}
               />
+              {/* Tombol kecilkan icon-only di posisi sudut kanan bawah yang sama */}
+              <button
+                type="button"
+                onClick={() => setIsFullscreenCctv(false)}
+                className="absolute bottom-4 right-4 bg-slate-900/80 hover:bg-slate-900 backdrop-blur-md text-white p-2.5 rounded-xl border border-slate-700/70 shadow-md flex items-center justify-center transition-all hover:scale-105 active:scale-95 cursor-pointer"
+                title="Kecilkan Layar CCTV"
+                aria-label="Kecilkan Layar CCTV"
+              >
+                <Minimize2 className="w-4 h-4 text-slate-200" />
+              </button>
             </div>
           </div>
         </div>

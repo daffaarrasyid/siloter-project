@@ -83,17 +83,49 @@ class LoiteringEngine:
         default_threshold_seconds: int = 60,
         max_grace_seconds: float = 5.0,
         micro_movement_threshold_px_s: float = 35.0,
+        captured_cooldown_seconds: float = 120.0,
     ):
         self.default_threshold_seconds = default_threshold_seconds
         self.max_grace_seconds = float(max_grace_seconds)
         self.micro_movement_threshold_px_s = float(micro_movement_threshold_px_s)
+        self.captured_cooldown_seconds = float(captured_cooldown_seconds)
         # camera_code -> { track_id -> TrackLoiteringState }
         self.vehicle_timers: Dict[str, Dict[str, TrackLoiteringState]] = defaultdict(dict)
+        # camera_code -> { track_id -> (last_seen_mono, event_id) }
+        # Prevents duplicate violation triggers when a track_id returns after brief occlusion > max_grace_seconds
+        self.captured_track_locks: Dict[str, Dict[str, Tuple[float, Optional[str]]]] = defaultdict(dict)
         self._lock = threading.Lock()
 
     # ==========================================================================
     # 1. ROI DENORMALIZATION & ANCHOR EVALUATION
     # ==========================================================================
+
+    @staticmethod
+    def normalize_roi_list(roi_polygon: Any) -> List[List[List[float]]]:
+        """Normalizes either a single polygon [[x, y], ...] or multi-polygon [[[x, y], ...], ...] into a list of polygons."""
+        if not roi_polygon or not isinstance(roi_polygon, list):
+            return []
+        first = roi_polygon[0]
+        if isinstance(first, (list, tuple)) and len(first) > 0 and isinstance(first[0], (list, tuple)):
+            return [list(poly) for poly in roi_polygon if isinstance(poly, (list, tuple)) and len(poly) >= 3]
+        if len(roi_polygon) >= 3:
+            return [list(roi_polygon)]
+        return []
+
+    @classmethod
+    def denormalize_rois(
+        cls,
+        roi_polygon: Any,
+        width: int,
+        height: int,
+    ) -> List[np.ndarray]:
+        """Converts single or multi-polygon normalized coordinates into a list of OpenCV int32 contours."""
+        contours: List[np.ndarray] = []
+        for poly in cls.normalize_roi_list(roi_polygon):
+            contour = cls.denormalize_roi(poly, width, height)
+            if contour.size > 0 and len(contour) >= 3:
+                contours.append(contour)
+        return contours
 
     @staticmethod
     def denormalize_roi(
@@ -199,7 +231,8 @@ class LoiteringEngine:
         """
         h, w = frame.shape[:2]
         effective_threshold = threshold_seconds or self.default_threshold_seconds
-        roi_contour = self.denormalize_roi(roi_polygon, w, h)
+        roi_contours = self.denormalize_rois(roi_polygon, w, h)
+        roi_contour = roi_contours[0] if roi_contours else np.empty((0, 1, 2), dtype=np.int32)
         current_mono = frame_time_mono if frame_time_mono is not None else time.monotonic()
         current_dt = frame_time_dt if frame_time_dt is not None else datetime.now(timezone.utc)
 
@@ -211,6 +244,15 @@ class LoiteringEngine:
 
         with self._lock:
             camera_timers = self.vehicle_timers[camera_code]
+            camera_locks = self.captured_track_locks[camera_code]
+
+            # Prune expired captured track locks
+            expired_lock_ids = [
+                tid for tid, (ts, _) in camera_locks.items()
+                if (current_mono - ts) > self.captured_cooldown_seconds
+            ]
+            for tid in expired_lock_ids:
+                del camera_locks[tid]
 
             # A. Process all vehicles detected in the current frame
             for det in detections:
@@ -225,7 +267,7 @@ class LoiteringEngine:
 
                 active_track_ids_this_frame.add(track_id)
                 anchor = self.calculate_bottom_center_anchor(bbox)
-                inside = self.is_point_inside_roi(anchor, roi_contour)
+                inside = any(self.is_point_inside_roi(anchor, c) for c in roi_contours)
 
                 if inside:
                     if track_id in camera_timers:
@@ -266,6 +308,7 @@ class LoiteringEngine:
                                 # First time exceeding threshold -> trigger Auto-Capture!
                                 state.is_captured = True
                                 state.last_synced_duration = state.duration_seconds
+                                camera_locks[track_id] = (current_mono, state.event_id)
                                 new_violations.append(state)
                                 logger.warning(
                                     f"[{camera_code}] VIOLATION TRIGGERED: {track_id} "
@@ -273,12 +316,23 @@ class LoiteringEngine:
                                     f"velocity: {state.velocity_px_s:.1f}px/s)"
                                 )
                             else:
+                                camera_locks[track_id] = (current_mono, state.event_id)
                                 # Vehicle continues loitering: trigger periodic heartbeat update (every 5 seconds)
                                 if state.event_id and (state.duration_seconds - state.last_synced_duration >= 5):
                                     state.last_synced_duration = state.duration_seconds
                                     duration_updates.append(state)
                     else:
-                        # First observation inside ROI
+                        # First observation inside ROI (check if track_id was already captured recently)
+                        existing_lock = camera_locks.get(track_id)
+                        already_captured = False
+                        prev_event_id: Optional[str] = None
+                        if existing_lock is not None:
+                            lock_ts, lock_event_id = existing_lock
+                            if (current_mono - lock_ts) <= self.captured_cooldown_seconds:
+                                already_captured = True
+                                prev_event_id = lock_event_id
+                                camera_locks[track_id] = (current_mono, prev_event_id)
+
                         new_state = TrackLoiteringState(
                             track_id=track_id,
                             raw_track_id=raw_id,
@@ -290,7 +344,8 @@ class LoiteringEngine:
                             actual_elapsed_seconds=0.0,
                             inside_roi=True,
                             is_violation=(0 >= effective_threshold),
-                            is_captured=False,
+                            is_captured=already_captured,
+                            event_id=prev_event_id,
                             last_synced_duration=0,
                             last_anchor=anchor,
                             last_bbox=bbox,
@@ -305,6 +360,7 @@ class LoiteringEngine:
                         if new_state.is_violation and not new_state.is_captured:
                             new_state.is_captured = True
                             new_state.last_synced_duration = 0
+                            camera_locks[track_id] = (current_mono, new_state.event_id)
                             new_violations.append(new_state)
                 else:
                     # Vehicle is OUTSIDE ROI
@@ -322,6 +378,8 @@ class LoiteringEngine:
                         if time_outside > self.max_grace_seconds:
                             final_duration = int(state.last_seen_inside_mono - state.first_seen_inside_mono)
                             state.duration_seconds = final_duration
+                            if state.is_captured:
+                                camera_locks[track_id] = (current_mono, state.event_id)
                             if state.is_captured and state.event_id:
                                 logger.info(
                                     f"[{camera_code}] Vehicle {track_id} departed ROI after "
@@ -346,6 +404,8 @@ class LoiteringEngine:
                         f"[{camera_code}] {tid} expired after {occlusion_time:.1f}s occlusion "
                         f"({state.missed_frames} frames). Timer reset."
                     )
+                    if state.is_captured:
+                        camera_locks[tid] = (current_mono, state.event_id)
                     if state.is_captured and state.event_id:
                         logger.info(
                             f"[{camera_code}] Vehicle {tid} tracking lost after grace period. "
@@ -369,7 +429,7 @@ class LoiteringEngine:
             annotated_frame,
             detections,
             camera_timers,
-            roi_contour,
+            roi_contours,
             effective_threshold,
         )
 
@@ -392,26 +452,31 @@ class LoiteringEngine:
         frame: np.ndarray,
         detections: List[Dict[str, Any]],
         timers: Dict[str, TrackLoiteringState],
-        roi_contour: np.ndarray,
+        roi_contour: Any,
         threshold_seconds: int,
     ) -> None:
         """
-        Draws semi-transparent ROI polygon and color-coded bounding boxes on frame:
+        Draws semi-transparent ROI polygon(s) and color-coded bounding boxes on frame:
         - Green: Outside ROI
         - Amber/Yellow: Inside ROI, duration < threshold
         - Red: Inside ROI, duration >= threshold (LOITERING)
         """
         h, w = frame.shape[:2]
 
-        # 1. Render Semi-Transparent ROI Polygon (if configured)
-        if roi_contour.size > 0 and len(roi_contour) >= 3:
-            overlay = frame.copy()
-            # Fill ROI with soft translucent amber/yellow (BGR: 0, 180, 255)
-            cv2.fillPoly(overlay, [roi_contour], (0, 160, 240))
-            cv2.addWeighted(overlay, 0.22, frame, 0.78, 0, frame)
+        # 1. Render Semi-Transparent ROI Polygon(s) (supports single ndarray or list of ndarrays)
+        contours: List[np.ndarray] = []
+        if isinstance(roi_contour, list):
+            contours = [c for c in roi_contour if isinstance(c, np.ndarray) and c.size > 0 and len(c) >= 3]
+        elif isinstance(roi_contour, np.ndarray) and roi_contour.size > 0 and len(roi_contour) >= 3:
+            contours = [roi_contour]
 
-            # Draw solid yellow contour boundary
-            cv2.polylines(frame, [roi_contour], isClosed=True, color=(0, 215, 255), thickness=2, lineType=cv2.LINE_AA)
+        if contours:
+            overlay = frame.copy()
+            for cnt in contours:
+                cv2.fillPoly(overlay, [cnt], (0, 160, 240))
+            cv2.addWeighted(overlay, 0.22, frame, 0.78, 0, frame)
+            for cnt in contours:
+                cv2.polylines(frame, [cnt], isClosed=True, color=(0, 215, 255), thickness=2, lineType=cv2.LINE_AA)
 
         # 2. Render Vehicle Bounding Boxes and Status Badges
         for det in detections:

@@ -162,7 +162,11 @@ class CameraStreamWorker:
             # 1. Filtered Sticky Overlay: Render last known detections on the newest raw frame
             if self._latest_raw_frame is not None and self._last_known_detections:
                 raw_copy = self._latest_raw_frame.copy()
-                roi_contour = self.denormalize_polygon(self.roi_polygon) if (self.is_configured and len(self.roi_polygon) >= 3) else np.empty((0, 1, 2), dtype=np.int32)
+                roi_contours = (
+                    loitering_engine.denormalize_rois(self.roi_polygon, raw_copy.shape[1], raw_copy.shape[0])
+                    if self.is_configured
+                    else []
+                )
                 timers = loitering_engine.vehicle_timers.get(self.camera_code, {})
 
                 ai_age_sec = (now_mono - self._latest_annotated_ts) if self._latest_annotated_ts > 0 else 999.0
@@ -184,7 +188,7 @@ class CameraStreamWorker:
                     frame=raw_copy,
                     detections=visible_detections,
                     timers=timers,
-                    roi_contour=roi_contour,
+                    roi_contour=roi_contours,
                     threshold_seconds=self.threshold_seconds,
                 )
                 self.last_frame_age_ms = round((now_mono - self._raw_frame_ts) * 1000.0, 1)
@@ -198,13 +202,15 @@ class CameraStreamWorker:
             # 3. Initial startup before 1st AI detection cycle: show raw frame if available
             if self._latest_raw_frame is not None:
                 raw_copy = self._latest_raw_frame.copy()
-                if self.is_configured and self.roi_polygon and len(self.roi_polygon) >= 3:
-                    roi_contour = self.denormalize_polygon(self.roi_polygon)
-                    if roi_contour.size > 0:
+                if self.is_configured and self.roi_polygon:
+                    roi_contours = loitering_engine.denormalize_rois(self.roi_polygon, raw_copy.shape[1], raw_copy.shape[0])
+                    if roi_contours:
                         overlay = raw_copy.copy()
-                        cv2.fillPoly(overlay, [roi_contour], (0, 160, 240))
+                        for cnt in roi_contours:
+                            cv2.fillPoly(overlay, [cnt], (0, 160, 240))
                         cv2.addWeighted(overlay, 0.22, raw_copy, 0.78, 0, raw_copy)
-                        cv2.polylines(raw_copy, [roi_contour], isClosed=True, color=(0, 215, 255), thickness=2, lineType=cv2.LINE_AA)
+                        for cnt in roi_contours:
+                            cv2.polylines(raw_copy, [cnt], isClosed=True, color=(0, 215, 255), thickness=2, lineType=cv2.LINE_AA)
                 return raw_copy, self._raw_frame_dt or self.last_frame_timestamp, self.status
 
             # 4. If no frame available yet, generate clean control-room placeholder
@@ -813,7 +819,7 @@ class StreamManager:
                                     }).eq("camera_code", code).execute()
                                 except Exception as clean_err:
                                     logger.warning(f"Could not auto-clean dummy ROI in Supabase: {clean_err}")
-                            elif db_cam.get("is_configured") is True and db_roi and len(db_roi) >= 3:
+                            elif db_cam.get("is_configured") is True and loitering_engine.normalize_roi_list(db_roi):
                                 cam["roi"] = db_roi
                                 cam["is_configured"] = True
                             else:
@@ -832,7 +838,7 @@ class StreamManager:
                 default_height=cam["height"],
                 target_fps=1.0,  # 1 FPS strict throttling (FR-02, NFR-04)
             )
-            is_conf = len(cam.get("roi") or []) >= 3
+            is_conf = len(loitering_engine.normalize_roi_list(cam.get("roi"))) > 0
             worker.update_config(
                 roi_polygon=cam["roi"],
                 threshold_seconds=cam["threshold"],

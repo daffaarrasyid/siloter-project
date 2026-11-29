@@ -93,13 +93,26 @@ def _fetch_real_events() -> tuple[List[Dict[str, Any]], bool, Dict[str, str], Di
                     if code:
                         cam_thresholds[code] = int(c.get("threshold_seconds") or 60)
 
-            # Fetch verifier names from users_profile
+            # Fetch verifier names from users_profile + Auth users metadata
             try:
                 prof_res = supabase.table("users_profile").select("id, full_name").execute()
                 if prof_res.data:
                     for p in prof_res.data:
                         if p.get("id") and p.get("full_name"):
                             user_names[str(p["id"])] = p["full_name"]
+            except Exception:
+                pass
+            try:
+                auth_res = supabase.auth.admin.list_users()
+                u_list = getattr(auth_res, "users", None) or (auth_res if isinstance(auth_res, list) else [])
+                for u in u_list:
+                    uid = str(getattr(u, "id", None) or (u.get("id") if isinstance(u, dict) else ""))
+                    if uid and uid not in user_names:
+                        meta = getattr(u, "user_metadata", None) or (u.get("user_metadata") if isinstance(u, dict) else {}) or {}
+                        u_email = getattr(u, "email", None) or (u.get("email") if isinstance(u, dict) else "") or ""
+                        name_val = meta.get("full_name") or meta.get("username") or (u_email.split("@")[0] if "@" in u_email else "")
+                        if name_val:
+                            user_names[uid] = name_val
             except Exception:
                 pass
 
@@ -123,6 +136,8 @@ def _fetch_real_events() -> tuple[List[Dict[str, Any]], bool, Dict[str, str], Di
                         row["reason"] = local_rec["reason"]
                     if not row.get("notes") and local_rec.get("notes"):
                         row["notes"] = local_rec["notes"]
+                    if not row.get("verifier_name") and local_rec.get("verifier_name"):
+                        row["verifier_name"] = local_rec["verifier_name"]
                     ev_path = row.get("evidence_path")
                     if ev_path:
                         if str(ev_path).startswith("http") or str(ev_path).startswith("/"):
@@ -179,6 +194,8 @@ def get_analytics_summary(
     today_start_wib = now_wib.replace(hour=0, minute=0, second=0, microsecond=0)
     yesterday_start_wib = today_start_wib - timedelta(days=1)
 
+    is_all_time = period_clean in ("semua", "semua waktu", "all")
+
     if period_clean == "harian":
         active_start_wib = today_start_wib
         prev_start_wib = yesterday_start_wib
@@ -194,6 +211,12 @@ def get_analytics_summary(
             f"{now_wib.day:02d} {MONTH_SHORT_ID[now_wib.month]} {now_wib.year}"
         )
         prev_label = "minggu lalu"
+    elif is_all_time:
+        active_start_wib = None
+        prev_start_wib = None
+        prev_end_wib = None
+        date_range_label = "Semua Waktu"
+        prev_label = "arsip keseluruhan"
     else:  # Bulanan
         active_start_wib = month_start_wib
         prev_start_wib = prev_month_start_wib
@@ -225,12 +248,12 @@ def get_analytics_summary(
             month_events.append(ev)
         if dt_wib >= week_start_wib:
             week_events.append(ev)
-        if dt_wib >= active_start_wib:
+        if active_start_wib is None or dt_wib >= active_start_wib:
             filtered_events.append(ev)
-        elif prev_start_wib <= dt_wib < prev_end_wib:
+        elif prev_start_wib is not None and prev_end_wib is not None and prev_start_wib <= dt_wib < prev_end_wib:
             prev_period_count += 1
 
-    # Hourly histogram (00..23 WIB)
+    # Hourly histogram (00..23 WIB) - always computed for Jam Puncak KPI and backward compatibility
     hour_counts = [0] * 24
     for ev in filtered_events:
         dt_wib = _parse_wib(ev.get("detected_at"))
@@ -248,14 +271,124 @@ def get_analytics_summary(
         for h in range(24)
     ]
 
+    # Dynamic Time-Series Chart tailored to selected period
+    if period_clean == "harian":
+        ts_title = "Pelanggaran per Jam"
+        ts_badge = "24 Jam"
+        ts_subtitle = "Intensitas kejadian ngetem per interval jam hari ini (00.00–23.00 WIB)"
+        ts_bars = [
+            {
+                "key": f"{h:02d}",
+                "label": f"{h:02d}",
+                "show_label": (h % 2 == 0 or h == 23),
+                "tooltip_label": f"Jam {h:02d}:00 WIB",
+                "count": hour_counts[h],
+                "is_peak": bool(max_hour_count > 0 and hour_counts[h] >= max(1, int(max_hour_count * 0.7))),
+            }
+            for h in range(24)
+        ]
+    elif period_clean == "mingguan":
+        ts_title = "Pelanggaran per Hari"
+        ts_badge = "7 Hari"
+        ts_subtitle = "Distribusi kejadian ngetem per tanggal selama 7 hari terakhir"
+        day_buckets: Dict[str, int] = {}
+        day_meta: List[tuple[str, str, str]] = []
+        for offset_d in range(7):
+            d_dt = week_start_wib + timedelta(days=offset_d)
+            d_key = d_dt.strftime("%Y-%m-%d")
+            d_label = f"{d_dt.day:02d} {MONTH_SHORT_ID[d_dt.month]}"
+            d_tip = f"{d_dt.day:02d} {MONTH_NAMES_ID[d_dt.month]} {d_dt.year}"
+            day_buckets[d_key] = 0
+            day_meta.append((d_key, d_label, d_tip))
+        for ev in filtered_events:
+            dt_wib = _parse_wib(ev.get("detected_at"))
+            if dt_wib:
+                k = dt_wib.strftime("%Y-%m-%d")
+                if k in day_buckets:
+                    day_buckets[k] += 1
+        max_d = max(day_buckets.values()) if day_buckets else 0
+        ts_bars = [
+            {
+                "key": d_key,
+                "label": d_label,
+                "show_label": True,
+                "tooltip_label": d_tip,
+                "count": day_buckets[d_key],
+                "is_peak": bool(max_d > 0 and day_buckets[d_key] >= max(1, int(max_d * 0.7))),
+            }
+            for d_key, d_label, d_tip in day_meta
+        ]
+    elif is_all_time:
+        ts_title = "Pelanggaran per Bulan"
+        ts_badge = "Semua Waktu"
+        ts_subtitle = "Akumulasi kejadian ngetem per bulan sepanjang seluruh riwayat data"
+        month_buckets: Dict[str, int] = defaultdict(int)
+        for ev in filtered_events:
+            dt_wib = _parse_wib(ev.get("detected_at"))
+            if dt_wib:
+                month_buckets[f"{dt_wib.year:04d}-{dt_wib.month:02d}"] += 1
+        if not month_buckets:
+            # Show last 6 months baseline when empty
+            for back in range(5, -1, -1):
+                m_val = now_wib.month - back
+                y_val = now_wib.year
+                while m_val <= 0:
+                    m_val += 12
+                    y_val -= 1
+                month_buckets[f"{y_val:04d}-{m_val:02d}"] = 0
+        sorted_months = sorted(month_buckets.keys())
+        max_m = max(month_buckets.values()) if month_buckets else 0
+        ts_bars = []
+        for ym in sorted_months:
+            y_int, m_int = int(ym.split("-")[0]), int(ym.split("-")[1])
+            cnt = month_buckets[ym]
+            ts_bars.append({
+                "key": ym,
+                "label": f"{MONTH_SHORT_ID[m_int]} {str(y_int)[2:]}",
+                "show_label": True,
+                "tooltip_label": f"{MONTH_NAMES_ID[m_int]} {y_int}",
+                "count": cnt,
+                "is_peak": bool(max_m > 0 and cnt >= max(1, int(max_m * 0.7))),
+            })
+    else:  # Bulanan -> per tanggal dalam bulan berjalan (01..last_day)
+        import calendar
+        days_in_month = calendar.monthrange(now_wib.year, now_wib.month)[1]
+        ts_title = f"Pelanggaran per Tanggal ({MONTH_NAMES_ID[now_wib.month]})"
+        ts_badge = f"{days_in_month} Hari"
+        ts_subtitle = f"Distribusi harian kejadian ngetem selama bulan {MONTH_NAMES_ID[now_wib.month]} {now_wib.year}"
+        date_counts = {d: 0 for d in range(1, days_in_month + 1)}
+        for ev in filtered_events:
+            dt_wib = _parse_wib(ev.get("detected_at"))
+            if dt_wib and dt_wib.month == now_wib.month and dt_wib.year == now_wib.year:
+                date_counts[dt_wib.day] = date_counts.get(dt_wib.day, 0) + 1
+        max_dt_cnt = max(date_counts.values()) if date_counts else 0
+        ts_bars = [
+            {
+                "key": f"{d:02d}",
+                "label": f"{d:02d}",
+                "show_label": (d == 1 or d % 3 == 0 or d == days_in_month),
+                "tooltip_label": f"{d:02d} {MONTH_NAMES_ID[now_wib.month]} {now_wib.year}",
+                "count": date_counts[d],
+                "is_peak": bool(max_dt_cnt > 0 and date_counts[d] >= max(1, int(max_dt_cnt * 0.7))),
+            }
+            for d in range(1, days_in_month + 1)
+        ]
+
+    time_series_chart = {
+        "title": ts_title,
+        "badge": ts_badge,
+        "subtitle": ts_subtitle,
+        "bars": ts_bars,
+    }
+
     # Peak hour card calculation
     if max_hour_count > 0:
         peak_hour = hour_counts.index(max_hour_count)
         jam_puncak_range = f"{peak_hour:02d}.00 – {(peak_hour + 1) % 24:02d}.00"
-        jam_puncak_desc = f"{max_hour_count} kejadian tercatat pada jam ini"
+        jam_puncak_desc = f"{max_hour_count} kejadian tercatat"
     else:
         jam_puncak_range = "--"
-        jam_puncak_desc = "Belum ada insiden pada periode ini"
+        jam_puncak_desc = "Belum ada data"
 
     # Location distribution & validation counts across filtered events
     cam_counts: Dict[str, int] = {"empang": 0, "surken": 0, "balaikota": 0}
@@ -316,26 +449,35 @@ def get_analytics_summary(
         avg_s = avg_sec % 60
         mult = round(avg_sec / max(1, active_threshold), 1)
         avg_formatted = f"{avg_m}m {avg_s}s ({avg_sec} detik)"
-        avg_mult_text = f"Melebihi {mult}×" if avg_sec > active_threshold else "Dalam batas wajar"
+        avg_mult_text = f"Melebihi {mult}× batas" if avg_sec > active_threshold else "Sesuai batas wajar"
     else:
         avg_sec = 0
         avg_formatted = "0m 0s (0 detik)"
         avg_mult_text = "Belum ada data"
 
-    # Period trend comparison
-    if prev_period_count > 0:
+    # Period trend comparison (concise max 3 words)
+    if is_all_time:
+        trend_str = f"{total_filtered} kasus tercatat"
+        trend_type = "neutral"
+    elif prev_period_count > 0:
         diff_pct = round(((total_filtered - prev_period_count) / prev_period_count) * 100)
         sign = "+" if diff_pct > 0 else ""
-        trend_str = f"{sign}{diff_pct}% vs {prev_label} ({prev_period_count} kasus)"
+        trend_str = f"{sign}{diff_pct}% vs {prev_label}"
         trend_type = "increase" if diff_pct >= 0 else "decrease"
     else:
-        trend_str = f"{total_filtered} kasus periode ini (0 di {prev_label})"
+        trend_str = f"{total_filtered} kasus tercatat"
         trend_type = "increase" if total_filtered > 0 else "neutral"
 
     kpi_cards = {
         "bulan_ini": {
             "count": total_filtered,
-            "label": "Hari Ini" if period_clean == "harian" else ("Minggu Ini" if period_clean == "mingguan" else "Bulan Ini"),
+            "label": (
+                "Semua Waktu"
+                if is_all_time
+                else "Hari Ini"
+                if period_clean == "harian"
+                else ("Minggu Ini" if period_clean == "mingguan" else "Bulan Ini")
+            ),
             "trend": trend_str,
             "trend_type": trend_type,
         },
@@ -447,6 +589,7 @@ def get_analytics_summary(
         "date_range_label": date_range_label,
         "kpi_cards": kpi_cards,
         "hourly_distribution": hourly_distribution,
+        "time_series_chart": time_series_chart,
         "location_distribution": location_data,
         "weekly_trend": week_buckets,
         "rekap_pelanggaran_valid": rekap_output,
@@ -465,6 +608,7 @@ def get_analytics_summary(
 @router.get("/rekap")
 def get_rekap_pelanggaran(
     camera_code: Optional[str] = None,
+    period: Optional[str] = None,
     search: Optional[str] = None,
     limit: int = 20,
     offset: int = 0,
@@ -473,15 +617,26 @@ def get_rekap_pelanggaran(
     Returns filtered table rows for 'Rekap Pelanggaran Valid' from real database events.
     """
     all_events, supabase_online, user_names, _ = _fetch_real_events()
+    now_wib = datetime.now(timezone(timedelta(hours=7)))
+    p_clean = period.strip().lower() if isinstance(period, str) and period else "semua"
+    start_wib = None
+    if p_clean in ("harian", "hari ini", "today"):
+        start_wib = now_wib.replace(hour=0, minute=0, second=0, microsecond=0)
+    elif p_clean in ("mingguan", "minggu ini", "week"):
+        start_wib = (now_wib - timedelta(days=6)).replace(hour=0, minute=0, second=0, microsecond=0)
+    elif p_clean in ("bulanan", "bulan ini", "month"):
+        start_wib = now_wib.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
     dynamic_rekap = []
     for ev in all_events:
         if ev.get("validation_status") in ("Valid", "VALID"):
+            dt_wib = _parse_wib(ev.get("detected_at"))
+            if start_wib and dt_wib and dt_wib < start_wib:
+                continue
             dur = int(ev.get("duration_seconds") or 0)
             dur_m = dur // 60
             dur_s = dur % 60
             tid = ev.get("vehicle_track_id") or f"TRK-{str(ev.get('id', '0000'))[:4].upper()}"
-            dt_wib = _parse_wib(ev.get("detected_at"))
             val_dt_wib = _parse_wib(ev.get("validated_at"))
             val_uid = str(ev.get("validated_by") or "")
             verifier_name = ev.get("verifier_name") or user_names.get(val_uid) or "Petugas Dishub"

@@ -1,37 +1,20 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { Sidebar } from "@/components/layout/sidebar";
 import { UserProfileMenu } from "@/components/layout/user-profile-menu";
 import {
-  Video,
-  ShieldCheck,
-  Layers,
-  BarChart3,
-  Users,
-  Settings,
-  Download,
+  FileSpreadsheet,
   UserPlus,
   Search,
-  RotateCcw,
-  Building2,
-  MapPin,
-  Flame,
-  Radio,
-  Wrench,
   Pencil,
   Clock,
-  MoreVertical,
-  ChevronLeft,
-  ChevronRight,
   X,
-  CheckCircle2,
-  AlertCircle,
   Shield,
-  KeyRound,
-  ClipboardCheck,
+  ShieldCheck,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { toast } from "sonner";
 import { GlideSelect } from "@/components/ui/glide-select";
@@ -40,75 +23,84 @@ import { TablePagination } from "@/components/ui/table-pagination";
 interface Personnel {
   id: string;
   full_name: string;
-  nip: string;
+  username: string;
   email: string;
   role: string;
   role_key: string;
-  placement: string;
   status: "Aktif" | "Non-aktif";
   is_online: boolean;
   last_active: string;
-  phone?: string;
   avatar_bg?: string;
 }
 
 export default function UsersPage() {
   const router = useRouter();
+  const [isAuthorized, setIsAuthorized] = useState<boolean>(false);
 
-  // 4 KPI Stat Counters (dari backend database)
-  const [stats, setStats] = useState({
-    totalPersonnel: 0,
-    fieldOfficers: 0,
-    admins: 0,
-    verifiers: 0,
-  });
-
-  // Personnel List Data (dari backend database)
+  // Daftar personel
   const [personnelList, setPersonnelList] = useState<Personnel[]>([]);
 
-  // Filters & Pagination (Revisi Item 7)
+  // Filter & Paginasi
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedRole, setSelectedRole] = useState("Semua Peran");
   const [selectedStatus, setSelectedStatus] = useState("Semua Status");
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(10);
 
-  // Modals state
+  // Modal state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
   const [activeUser, setActiveUser] = useState<Personnel | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Form State for Add / Edit
+  // Form State Tambah / Edit (tanpa NIP, tanpa Penempatan)
   const [formData, setFormData] = useState({
     full_name: "",
-    nip: "",
+    username: "",
     email: "",
-    role: "Operator CCTV",
-    placement: "Pos Empang & Simpang BTM",
+    password: "",
+    role: "Operator",
     status: "Aktif" as "Aktif" | "Non-aktif",
-    phone: "",
   });
 
-  // Fetch initial data from backend API
+  // Proteksi halaman: hanya dapat diakses oleh Administrator
   useEffect(() => {
+    const checkAccess = () => {
+      try {
+        const saved =
+          localStorage.getItem("siloter_auth_user") ||
+          sessionStorage.getItem("siloter_auth_user");
+        if (!saved) {
+          toast.error("Silakan masuk terlebih dahulu.");
+          router.replace("/login");
+          return;
+        }
+        const u = JSON.parse(saved);
+        const roleStr = String(u?.role || "").toLowerCase();
+        const emailStr = String(u?.email || "").toLowerCase();
+        const isAdmin = roleStr.includes("admin") || (!roleStr && emailStr.includes("admin"));
+        if (!isAdmin) {
+          toast.error("Akses ditolak: Halaman Pengguna hanya dapat diakses oleh Administrator.");
+          router.replace("/dashboard");
+          return;
+        }
+        setIsAuthorized(true);
+      } catch {
+        router.replace("/dashboard");
+      }
+    };
+    checkAccess();
+  }, [router]);
+
+  // Fetch data pengguna dari backend API
+  useEffect(() => {
+    if (!isAuthorized) return;
     async function loadBackendData() {
       try {
         const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-        const [resStats, resUsers] = await Promise.all([
-          fetch(`${apiUrl}/api/users/stats`),
-          fetch(`${apiUrl}/api/users?limit=50`),
-        ]);
-
-        if (resStats.ok) {
-          const statsJson = await resStats.json();
-          setStats({
-            totalPersonnel: statsJson.total_personnel,
-            fieldOfficers: statsJson.field_officers,
-            admins: statsJson.admins,
-            verifiers: statsJson.verifiers,
-          });
-        }
+        const resUsers = await fetch(`${apiUrl}/api/users?limit=100`);
 
         if (resUsers.ok) {
           const usersJson = await resUsers.json();
@@ -117,47 +109,49 @@ export default function UsersPage() {
               usersJson.map((u: any, idx: number) => ({
                 id: u.id,
                 full_name: u.full_name,
-                nip: u.nip,
+                username:
+                  u.username ||
+                  (u.email && u.email.includes("@") ? u.email.split("@")[0] : u.nip || "-"),
                 email: u.email,
-                role: u.role,
+                role: u.role_key === "admin" || String(u.role).toLowerCase().includes("admin")
+                  ? "Administrator"
+                  : "Operator",
                 role_key: u.role_key || "operator",
-                placement: u.placement,
-                status: u.status,
-                is_online: u.is_online,
-                last_active: u.last_active,
+                status: u.status || "Aktif",
+                is_online: Boolean(u.is_online),
+                last_active: u.last_active || "-",
                 avatar_bg:
-                  idx === 0
+                  idx % 4 === 0
                     ? "bg-[#0f172a] text-white"
-                    : idx === 1
+                    : idx % 4 === 1
                     ? "bg-[#2563eb] text-white"
-                    : idx === 2
+                    : idx % 4 === 2
                     ? "bg-[#0d9488] text-white"
-                    : idx === 3
-                    ? "bg-[#7c3aed] text-white"
                     : "bg-[#64748b] text-white",
               }))
             );
           }
         }
       } catch (err) {
-        console.warn("Backend not reached, using built-in initial dataset:", err);
+        console.warn("Backend users API not reached:", err);
       }
     }
 
     loadBackendData();
-  }, []);
+  }, [isAuthorized]);
 
   // Filter Logic
   const filteredPersonnel = personnelList.filter((p) => {
+    const q = searchQuery.toLowerCase();
     const matchQuery =
       searchQuery === "" ||
-      p.full_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      p.nip.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      p.email.toLowerCase().includes(searchQuery.toLowerCase());
+      p.full_name.toLowerCase().includes(q) ||
+      p.username.toLowerCase().includes(q) ||
+      p.email.toLowerCase().includes(q);
 
     const matchRole =
       selectedRole === "Semua Peran" ||
-      p.role.toLowerCase().includes(selectedRole.toLowerCase());
+      p.role.toLowerCase() === selectedRole.toLowerCase();
 
     const matchStatus =
       selectedStatus === "Semua Status" || p.status === selectedStatus;
@@ -165,87 +159,54 @@ export default function UsersPage() {
     return matchQuery && matchRole && matchStatus;
   });
 
-  const totalPages = Math.ceil(filteredPersonnel.length / pageSize) || 1;
-  const startIndex = (currentPage - 1) * pageSize;
   const paginatedPersonnel = filteredPersonnel.slice(
-    startIndex,
-    startIndex + pageSize
+    (currentPage - 1) * pageSize,
+    currentPage * pageSize
   );
 
-  // Helper for Initials
-  const getInitials = (name: string) => {
-    const clean = name.replace(/(,.*|\..*)/g, "").trim();
-    const parts = clean.split(" ");
-    if (parts.length >= 2) {
-      return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-    }
-    return clean.slice(0, 2).toUpperCase();
-  };
+  const getInitials = (name: string) =>
+    name
+      .split(" ")
+      .map((n) => n[0])
+      .join("")
+      .substring(0, 2)
+      .toUpperCase();
 
-  // Helper for Role Badge Style
   const renderRoleBadge = (role: string) => {
-    if (role.includes("Admin")) {
+    const isAdmin = role.toLowerCase().includes("admin");
+    if (isAdmin) {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-indigo-50 text-indigo-700 border border-indigo-100">
-          <Shield className="w-3.5 h-3.5 text-indigo-600" />
-          {role}
-        </span>
-      );
-    }
-    if (role.includes("Verifikator")) {
-      return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-teal-50 text-teal-700 border border-teal-100">
-          <ShieldCheck className="w-3.5 h-3.5 text-teal-600" />
-          {role}
-        </span>
-      );
-    }
-    if (role.includes("Teknisi")) {
-      return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
-          <Wrench className="w-3.5 h-3.5 text-slate-600" />
-          {role}
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
+          <ShieldCheck className="w-3 h-3" />
+          Administrator
         </span>
       );
     }
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-100">
-        <Video className="w-3.5 h-3.5 text-blue-600" />
-        {role}
+      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+        <Shield className="w-3 h-3" />
+        Operator
       </span>
     );
   };
 
-  // Helper for Placement Icon
-  const renderPlacementIcon = (placement: string) => {
-    if (placement.includes("Command") || placement.includes("Pusat Data")) {
-      return <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />;
-    }
-    if (placement.includes("URC") || placement.includes("Reaksi Cepat")) {
-      return <Flame className="w-3.5 h-3.5 text-amber-500 shrink-0" />;
-    }
-    return <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />;
-  };
-
-  // Action: Export Personnel Data to CSV
+  // Export Excel (CSV)
   const handleExportData = () => {
     const headers = [
       "ID",
-      "Nama Pegawai",
-      "NIP",
-      "Email Kedinasan",
+      "Nama Lengkap",
+      "Username",
+      "Email",
       "Peran",
-      "Penempatan",
       "Status",
       "Aktivitas Terakhir",
     ];
-    const rows = personnelList.map((p) => [
+    const rows = filteredPersonnel.map((p) => [
       p.id,
       `"${p.full_name}"`,
-      `"${p.nip}"`,
+      `"${p.username}"`,
       p.email,
       `"${p.role}"`,
-      `"${p.placement}"`,
       p.status,
       `"${p.last_active}"`,
     ]);
@@ -259,131 +220,138 @@ export default function UsersPage() {
     link.setAttribute("href", encodedUri);
     link.setAttribute(
       "download",
-      `Daftar_Personel_DISHUB_SILOTER_${new Date().toISOString().slice(0, 10)}.csv`
+      `Daftar_Pengguna_SILOTER_${new Date().toISOString().slice(0, 10)}.csv`
     );
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
 
-    toast.success("Data personel berhasil diekspor ke format CSV.");
+    toast.success("Data pengguna berhasil diekspor ke format Excel (CSV).");
   };
 
-  // Action: Open Add Modal
   const handleOpenAdd = () => {
     setFormData({
       full_name: "",
-      nip: "",
+      username: "",
       email: "",
-      role: "Operator CCTV",
-      placement: "Pos Empang & Simpang BTM",
+      password: "",
+      role: "Operator",
       status: "Aktif",
-      phone: "",
     });
+    setShowPassword(false);
     setIsAddModalOpen(true);
   };
 
-  // Action: Submit Add Form
   const handleSaveAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.full_name || !formData.nip || !formData.email) {
-      toast.error("Mohon lengkapi Nama, NIP, dan Email.");
+    if (
+      !formData.full_name.trim() ||
+      !formData.username.trim() ||
+      !formData.email.trim() ||
+      !formData.password
+    ) {
+      toast.error("Mohon lengkapi Nama, Username, Email, dan Kata Sandi.");
+      return;
+    }
+    if (formData.password.length < 6) {
+      toast.error("Kata sandi minimal 6 karakter.");
       return;
     }
 
+    setIsSubmitting(true);
     try {
       const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
       const res = await fetch(`${apiUrl}/api/users`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({
+          full_name: formData.full_name.trim(),
+          username: formData.username.trim().toLowerCase(),
+          email: formData.email.trim().toLowerCase(),
+          password: formData.password,
+          role: formData.role,
+          status: "Aktif",
+        }),
       });
 
       if (res.ok) {
         const created = await res.json();
-        setPersonnelList([
+        setPersonnelList((prev) => [
           {
-            ...created,
+            id: created.id,
+            full_name: created.full_name,
+            username: created.username || formData.username.trim().toLowerCase(),
+            email: created.email,
+            role: created.role_key === "admin" ? "Administrator" : "Operator",
+            role_key: created.role_key || "operator",
+            status: "Aktif",
+            is_online: true,
+            last_active: created.last_active || "Baru saja terdaftar",
             avatar_bg: "bg-blue-600 text-white",
           },
-          ...personnelList,
+          ...prev,
         ]);
+        setIsAddModalOpen(false);
+        toast.success(`Akun ${formData.full_name} berhasil ditambahkan dan langsung aktif.`);
       } else {
-        // Fallback local append
-        const newLocalUser: Personnel = {
-          id: `usr-${personnelList.length + 1}`,
-          full_name: formData.full_name,
-          nip: formData.nip,
-          email: formData.email,
-          role: formData.role,
-          role_key: formData.role.toLowerCase().includes("admin")
-            ? "admin"
-            : "operator",
-          placement: formData.placement,
-          status: formData.status,
-          is_online: formData.status === "Aktif",
-          last_active: "Baru saja terdaftar",
-          avatar_bg: "bg-blue-600 text-white",
-        };
-        setPersonnelList([newLocalUser, ...personnelList]);
+        const errData = await res.json().catch(() => ({}));
+        toast.error(errData?.detail || "Gagal menambahkan pengguna.");
       }
     } catch {
-      // Local fallback
-      const newLocalUser: Personnel = {
-        id: `usr-${personnelList.length + 1}`,
-        full_name: formData.full_name,
-        nip: formData.nip,
-        email: formData.email,
-        role: formData.role,
-        role_key: "operator",
-        placement: formData.placement,
-        status: formData.status,
-        is_online: formData.status === "Aktif",
-        last_active: "Baru saja terdaftar",
-        avatar_bg: "bg-blue-600 text-white",
-      };
-      setPersonnelList([newLocalUser, ...personnelList]);
+      toast.error("Terjadi kendala koneksi ke server backend.");
+    } finally {
+      setIsSubmitting(false);
     }
-
-    setIsAddModalOpen(false);
-    setStats((prev) => ({
-      ...prev,
-      totalPersonnel: prev.totalPersonnel + 1,
-      fieldOfficers: formData.role.includes("Operator")
-        ? prev.fieldOfficers + 1
-        : prev.fieldOfficers,
-    }));
-    toast.success(`Personel ${formData.full_name} berhasil ditambahkan.`);
   };
 
-  // Action: Open Edit Modal
   const handleOpenEdit = (user: Personnel) => {
     setActiveUser(user);
     setFormData({
       full_name: user.full_name,
-      nip: user.nip,
+      username: user.username,
       email: user.email,
+      password: "",
       role: user.role,
-      placement: user.placement,
       status: user.status,
-      phone: user.phone || "",
     });
+    setShowPassword(false);
     setIsEditModalOpen(true);
   };
 
-  // Action: Save Edit
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeUser) return;
 
+    setIsSubmitting(true);
     try {
       const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-      await fetch(`${apiUrl}/api/users/${activeUser.id}`, {
+      const payload: Record<string, string> = {
+        full_name: formData.full_name.trim(),
+        username: formData.username.trim().toLowerCase(),
+        email: formData.email.trim().toLowerCase(),
+        role: formData.role,
+        status: formData.status,
+      };
+      if (formData.password.trim().length >= 6) {
+        payload.password = formData.password.trim();
+      }
+
+      const res = await fetch(`${apiUrl}/api/users/${activeUser.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
+        body: JSON.stringify(payload),
       });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        toast.error(errData?.detail || "Gagal memperbarui data pengguna.");
+        setIsSubmitting(false);
+        return;
+      }
     } catch {
-      // Local fallback
+      // Tetap sinkronkan lokal jika offline
+    } finally {
+      setIsSubmitting(false);
     }
 
     setPersonnelList((prev) =>
@@ -392,10 +360,10 @@ export default function UsersPage() {
           ? {
               ...item,
               full_name: formData.full_name,
-              nip: formData.nip,
-              email: formData.email,
+              username: formData.username.trim().toLowerCase(),
+              email: formData.email.trim().toLowerCase(),
               role: formData.role,
-              placement: formData.placement,
+              role_key: formData.role === "Administrator" ? "admin" : "operator",
               status: formData.status,
               is_online: formData.status === "Aktif",
               last_active: "Baru saja diperbarui",
@@ -405,218 +373,121 @@ export default function UsersPage() {
     );
 
     setIsEditModalOpen(false);
-    toast.success(`Data personel ${formData.full_name} berhasil diperbarui.`);
+    toast.success(`Data pengguna ${formData.full_name} berhasil diperbarui.`);
   };
 
-  // Action: Open History
-  const handleOpenHistory = (user: Personnel) => {
-    setActiveUser(user);
-    setIsHistoryModalOpen(true);
-  };
+  if (!isAuthorized) {
+    return (
+      <div className="flex h-screen w-full items-center justify-center bg-[#f4f7fc] text-slate-500 text-xs">
+        Memeriksa hak akses Administrator...
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen w-full bg-[#f4f7fc] text-slate-800 font-sans overflow-hidden">
-      {/* SIDEBAR MODULAR */}
       <Sidebar />
 
-      {/* =========================================================================
-          KONTEN UTAMA: MANAJEMEN PENGGUNA
-          ========================================================================= */}
       <main className="flex-1 flex flex-col min-w-0 overflow-y-auto">
-        {/* CONTAINER BODY */}
-        <div className="p-8 space-y-6 max-w-7xl w-full mx-auto">
-          {/* BARIS HEADER: JUDUL + SUBJUDUL DI KIRI, PROFILE DI KANAN */}
-          <div className="flex items-start justify-between gap-4">
+        <div className="p-4 sm:p-6 lg:p-8 pb-24 md:pb-8 space-y-6 max-w-7xl w-full mx-auto">
+          {/* BARIS HEADER: JUDUL + SUBJUDUL DI KIRI, PROFILE MENGAMBANG DI KANAN ATAS */}
+          <div className="flex items-start justify-between gap-4 pr-14 sm:pr-72">
             <div>
               <div className="flex items-center gap-2.5 flex-wrap">
                 <h1 className="text-2xl font-semibold text-slate-900 tracking-tight leading-tight">
                   Manajemen Pengguna
                 </h1>
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
-                  Dishub Bogor
+                  Khusus Administrator
                 </span>
               </div>
               <p className="text-xs text-slate-500 mt-1 max-w-2xl">
-                Kelola akun akses staf Dishub Kota Bogor, operator lapangan, dan pembagian wewenang sistem pemantauan SILOTER.
+                Kelola akun akses Administrator dan Operator Dishub Kota Bogor untuk sistem pemantauan SILOTER.
               </p>
             </div>
             <UserProfileMenu />
           </div>
 
-          {/* BARIS TOMBOL AKSI */}
-          <div className="flex items-center justify-end gap-3">
-            <button
-              type="button"
-              onClick={handleExportData}
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-            >
-              <Download className="w-4 h-4 text-slate-500" />
-              <span>Ekspor Data</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleOpenAdd}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-            >
-              <UserPlus className="w-4 h-4" />
-              <span>Tambah Pengguna</span>
-            </button>
-          </div>
           {/* =====================================================================
-              4 KPI STATS CARDS (MATCHING COMMAND CENTER HARMONY)
-              ===================================================================== */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {/* Card 1: Total Personel */}
-            <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
-              <span className="text-xs font-semibold text-slate-500 block">
-                Total Personel
-              </span>
-              <span className="text-3xl font-semibold text-slate-900 mt-1 block">
-                {stats.totalPersonnel}
-              </span>
-              <span className="text-[11px] text-slate-400 font-medium mt-1 block">
-                Terdaftar di sistem
-              </span>
-              <Users className="absolute -bottom-2 -right-2 w-20 h-20 text-indigo-500/50 pointer-events-none" />
-            </div>
-
-            {/* Card 2: Petugas Lapangan */}
-            <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
-              <span className="text-xs font-semibold text-slate-500 block">
-                Petugas Lapangan
-              </span>
-              <div className="flex items-center gap-2 mt-1">
-                <span className="text-3xl font-semibold text-slate-900">
-                  {stats.fieldOfficers}
-                </span>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-600 border border-blue-100">
-                  Online
-                </span>
-              </div>
-              <span className="text-[11px] text-slate-400 font-medium mt-1 block">
-                Patroli pos &amp; URC
-              </span>
-              <Radio className="absolute -bottom-2 -right-2 w-20 h-20 text-blue-500/50 pointer-events-none" />
-            </div>
-
-            {/* Card 3: Admin Sistem */}
-            <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
-              <span className="text-xs font-semibold text-slate-500 block">
-                Admin Sistem
-              </span>
-              <span className="text-3xl font-semibold text-slate-900 mt-1 block">
-                {stats.admins}
-              </span>
-              <span className="text-[11px] text-slate-400 font-medium mt-1 block">
-                Hak akses root &amp; config
-              </span>
-              <KeyRound className="absolute -bottom-2 -right-2 w-20 h-20 text-indigo-500/50 pointer-events-none" />
-            </div>
-
-            {/* Card 4: Verifikator Ngetem */}
-            <div className="relative overflow-hidden bg-white rounded-2xl p-5 border border-slate-200/80 shadow-xs">
-              <span className="text-xs font-semibold text-slate-500 block">
-                Verifikator Ngetem
-              </span>
-              <span className="text-3xl font-semibold text-slate-900 mt-1 block">
-                {stats.verifiers}
-              </span>
-              <span className="text-[11px] text-slate-400 font-medium mt-1 block">
-                Validasi tilang elektronik
-              </span>
-              <ShieldCheck className="absolute -bottom-2 -right-2 w-20 h-20 text-teal-500/50 pointer-events-none" />
-            </div>
-          </div>
-
-          {/* =====================================================================
-              FILTER & SEARCH BAR (MATCHING MOCKUP)
-              ===================================================================== */}
-          <div className="bg-white rounded-2xl p-3 border border-slate-200/80 shadow-xs flex flex-wrap items-center justify-between gap-3">
-            {/* Search Input */}
-            <div className="relative flex-1 min-w-[260px]">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                placeholder="Cari nama pegawai, NIP, atau email..."
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setCurrentPage(1);
-                }}
-                className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => setSearchQuery("")}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-
-            {/* Dropdown Role (Glide Select) */}
-            <GlideSelect
-              value={selectedRole}
-              onChange={(val) => {
-                setSelectedRole(val);
-                setCurrentPage(1);
-              }}
-              options={[
-                { value: "Semua Peran", label: "Semua Peran" },
-                { value: "Admin", label: "Admin Utama / Sistem", tag: "Admin" },
-                { value: "Operator", label: "Operator CCTV", tag: "Petugas" },
-                { value: "Verifikator", label: "Verifikator Tiket", tag: "Validasi" },
-                { value: "Teknisi", label: "Teknisi Lapangan", tag: "Support" },
-              ]}
-              size="md"
-            />
-
-            {/* Dropdown Status (Glide Select) */}
-            <GlideSelect
-              value={selectedStatus}
-              onChange={(val) => {
-                setSelectedStatus(val);
-                setCurrentPage(1);
-              }}
-              options={[
-                { value: "Semua Status", label: "Semua Status" },
-                { value: "Aktif", label: "Aktif", tag: "Online" },
-                { value: "Non-aktif", label: "Non-aktif", tag: "Offline" },
-              ]}
-              size="md"
-            />
-
-            {/* Reset Button */}
-            <button
-              type="button"
-              onClick={() => {
-                setSearchQuery("");
-                setSelectedRole("Semua Peran");
-                setSelectedStatus("Semua Status");
-                setCurrentPage(1);
-                toast.info("Filter pencarian direset.");
-              }}
-              title="Reset Filter"
-              className="p-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
-            >
-              <RotateCcw className="w-4 h-4" />
-            </button>
-          </div>
-
-          {/* =====================================================================
-              TABEL PERSONEL (MATCHING MOCKUP DISHUB BOGOR)
+              SATU CONTAINER PUTIH TERPADU: FILTER & AKSI (ATAS) + TABEL PENGGUNA (BAWAH)
               ===================================================================== */}
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+            {/* Baris Kontrol Atas: Kiri (Search + Filter), Kanan (Ekspor Hijau + Tambah Pengguna) */}
+            <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+              {/* Sisi Kiri: Pencarian & Filter */}
+              <div className="flex flex-wrap items-center gap-2.5 flex-1 min-w-[260px]">
+                <div className="relative flex-1 min-w-[220px] max-w-sm">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    placeholder="Cari nama, username, atau email..."
+                    value={searchQuery}
+                    onChange={(e) => {
+                      setSearchQuery(e.target.value);
+                      setCurrentPage(1);
+                    }}
+                    className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-all"
+                  />
+                </div>
+
+                <GlideSelect
+                  value={selectedRole}
+                  onChange={(val) => {
+                    setSelectedRole(val);
+                    setCurrentPage(1);
+                  }}
+                  options={[
+                    { value: "Semua Peran", label: "Semua Peran" },
+                    { value: "Administrator", label: "Administrator", tag: "Admin" },
+                    { value: "Operator", label: "Operator", tag: "Petugas" },
+                  ]}
+                  size="sm"
+                />
+
+                <GlideSelect
+                  value={selectedStatus}
+                  onChange={(val) => {
+                    setSelectedStatus(val);
+                    setCurrentPage(1);
+                  }}
+                  options={[
+                    { value: "Semua Status", label: "Semua Status" },
+                    { value: "Aktif", label: "Aktif" },
+                    { value: "Non-aktif", label: "Non-aktif" },
+                  ]}
+                  size="sm"
+                />
+              </div>
+
+              {/* Sisi Kanan: Ekspor Excel (Hijau) & Tambah Pengguna (Biru) */}
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleExportData}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  <span>Ekspor Excel</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleOpenAdd}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>Tambah Pengguna</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Tabel Pengguna (Tanpa kolom Penempatan, NIP diganti Username) */}
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
+              <table className="w-full text-left border-collapse">
                 <thead>
-                  <tr className="border-b border-slate-100 bg-slate-50/70 text-xs font-semibold text-slate-600">
-                    <th className="py-3.5 px-6">Nama Pegawai &amp; NIP</th>
+                  <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-semibold tracking-wider text-slate-500">
+                    <th className="py-3.5 px-6">Nama &amp; Username</th>
                     <th className="py-3.5 px-6">Peran &amp; Hak Akses</th>
-                    <th className="py-3.5 px-6">Penempatan / Titik Pantau</th>
                     <th className="py-3.5 px-6">Status</th>
                     <th className="py-3.5 px-6">Aktivitas Terakhir</th>
                     <th className="py-3.5 px-6 text-right">Tindakan</th>
@@ -625,8 +496,8 @@ export default function UsersPage() {
                 <tbody className="divide-y divide-slate-100 text-xs">
                   {paginatedPersonnel.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="text-center py-12 text-slate-400">
-                        Tidak ada personel yang sesuai dengan kriteria pencarian.
+                      <td colSpan={5} className="text-center py-12 text-slate-400">
+                        Tidak ada pengguna yang sesuai dengan kriteria pencarian.
                       </td>
                     </tr>
                   ) : (
@@ -635,7 +506,6 @@ export default function UsersPage() {
                         key={person.id}
                         className="hover:bg-slate-50/80 transition-colors group"
                       >
-                        {/* Nama Pegawai & NIP */}
                         <td className="py-4 px-6">
                           <div className="flex items-center gap-3">
                             <div
@@ -650,9 +520,9 @@ export default function UsersPage() {
                                 {person.full_name}
                               </p>
                               <div className="flex items-center gap-1.5 text-[11px] text-slate-400 mt-0.5">
-                                <span>NIP. {person.nip}</span>
-                                <span>•</span>
-                                <span className="text-slate-500 font-sans font-semibold text-[10.5px]">
+                                <span className="font-semibold text-slate-600">@{person.username}</span>
+                                <span>&bull;</span>
+                                <span className="text-slate-500 text-[10.5px]">
                                   {person.email}
                                 </span>
                               </div>
@@ -660,20 +530,10 @@ export default function UsersPage() {
                           </div>
                         </td>
 
-                        {/* Peran & Hak Akses */}
                         <td className="py-4 px-6">
                           {renderRoleBadge(person.role)}
                         </td>
 
-                        {/* Penempatan */}
-                        <td className="py-4 px-6">
-                          <div className="flex items-center gap-2 text-slate-700 font-medium">
-                            {renderPlacementIcon(person.placement)}
-                            <span>{person.placement}</span>
-                          </div>
-                        </td>
-
-                        {/* Status */}
                         <td className="py-4 px-6">
                           <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
                             <span
@@ -695,12 +555,10 @@ export default function UsersPage() {
                           </span>
                         </td>
 
-                        {/* Aktivitas Terakhir */}
                         <td className="py-4 px-6 text-slate-500 font-medium">
                           {person.last_active}
                         </td>
 
-                        {/* Tindakan */}
                         <td className="py-4 px-6 text-right">
                           <div className="flex items-center justify-end gap-1.5">
                             <button
@@ -714,24 +572,14 @@ export default function UsersPage() {
 
                             <button
                               type="button"
-                              onClick={() => handleOpenHistory(person)}
+                              onClick={() => {
+                                setActiveUser(person);
+                                setIsHistoryModalOpen(true);
+                              }}
                               title="Riwayat Aktivitas"
                               className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
                             >
                               <Clock className="w-4 h-4" />
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                toast.info(
-                                  `Opsi lanjutan untuk ${person.full_name}`
-                                )
-                              }
-                              title="Opsi Lainnya"
-                              className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
-                            >
-                              <MoreVertical className="w-4 h-4" />
                             </button>
                           </div>
                         </td>
@@ -742,21 +590,20 @@ export default function UsersPage() {
               </table>
             </div>
 
-            {/* Unified Pagination Footer */}
             <TablePagination
               totalItems={filteredPersonnel.length}
               currentPage={currentPage}
               pageSize={pageSize}
               onPageChange={(page) => setCurrentPage(page)}
               onPageSizeChange={(size) => setPageSize(size)}
-              itemLabel="personel terdaftar"
+              itemLabel="pengguna terdaftar"
             />
           </div>
         </div>
       </main>
 
       {/* =========================================================================
-          MODAL: TAMBAH PENGGUNA
+          MODAL: TAMBAH PENGGUNA (USERNAME + PASSWORD, TANPA STATUS & PENEMPATAN)
           ========================================================================= */}
       {isAddModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
@@ -764,16 +611,16 @@ export default function UsersPage() {
             <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
               <div>
                 <h3 className="font-semibold text-slate-900 text-base">
-                  Tambah Personel Baru
+                  Tambah Pengguna Baru
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Daftarkan staf Dishub untuk akses modul operasional SILOTER.
+                  Akun baru akan langsung aktif dan dapat mengakses semua titik CCTV.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsAddModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -796,20 +643,20 @@ export default function UsersPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    NIP (18 Digit) *
+                    Username *
                   </label>
                   <input
                     type="text"
                     required
-                    placeholder="199201012015011001"
-                    value={formData.nip}
+                    placeholder="misal: agus.dishub"
+                    value={formData.username}
                     onChange={(e) =>
-                      setFormData({ ...formData, nip: e.target.value })
+                      setFormData({ ...formData, username: e.target.value.replace(/\s+/g, "").toLowerCase() })
                     }
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-sans font-semibold"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-semibold"
                   />
                 </div>
 
@@ -820,7 +667,7 @@ export default function UsersPage() {
                   <input
                     type="email"
                     required
-                    placeholder="nama@kotabogor.go.id"
+                    placeholder="nama@siloter.bogor.go.id"
                     value={formData.email}
                     onChange={(e) =>
                       setFormData({ ...formData, email: e.target.value })
@@ -830,7 +677,33 @@ export default function UsersPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Kata Sandi (Password) *
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      required
+                      minLength={6}
+                      placeholder="Min. 6 karakter"
+                      value={formData.password}
+                      onChange={(e) =>
+                        setFormData({ ...formData, password: e.target.value })
+                      }
+                      className="w-full px-3 py-2 pr-9 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((s) => !s)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Peran &amp; Hak Akses
@@ -842,75 +715,26 @@ export default function UsersPage() {
                     }
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer"
                   >
-                    <option value="Operator CCTV">Operator CCTV</option>
-                    <option value="Verifikator Tiket">Verifikator Tiket</option>
-                    <option value="Teknisi Lapangan">Teknisi Lapangan</option>
-                    <option value="Admin Sistem">Admin Sistem</option>
-                    <option value="Admin Utama">Admin Utama</option>
+                    <option value="Operator">Operator</option>
+                    <option value="Administrator">Administrator</option>
                   </select>
                 </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Status Akun
-                  </label>
-                  <select
-                    value={formData.status}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        status: e.target.value as "Aktif" | "Non-aktif",
-                      })
-                    }
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer"
-                  >
-                    <option value="Aktif">Aktif</option>
-                    <option value="Non-aktif">Non-aktif</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Penempatan / Titik Pantau
-                </label>
-                <select
-                  value={formData.placement}
-                  onChange={(e) =>
-                    setFormData({ ...formData, placement: e.target.value })
-                  }
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer"
-                >
-                  <option value="Pos Empang & Simpang BTM">
-                    Pos Empang &amp; Simpang BTM
-                  </option>
-                  <option value="Pos Suryakencana & Pasar Bogor">
-                    Pos Suryakencana &amp; Pasar Bogor
-                  </option>
-                  <option value="Pos Balaikota Bogor">Pos Balaikota Bogor</option>
-                  <option value="Unit Reaksi Cepat (URC)">
-                    Unit Reaksi Cepat (URC)
-                  </option>
-                  <option value="Command Center Dishub">
-                    Command Center Dishub
-                  </option>
-                  <option value="Bidang Lalu Lintas">Bidang Lalu Lintas</option>
-                </select>
               </div>
 
               <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-2.5">
                 <button
                   type="button"
                   onClick={() => setIsAddModalOpen(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 transition-colors"
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-colors"
+                  disabled={isSubmitting}
+                  className="px-5 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white shadow-xs transition-colors cursor-pointer"
                 >
-                  Simpan Personel
+                  {isSubmitting ? "Menyimpan..." : "Simpan Pengguna"}
                 </button>
               </div>
             </form>
@@ -927,16 +751,16 @@ export default function UsersPage() {
             <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
               <div>
                 <h3 className="font-semibold text-slate-900 text-base">
-                  Ubah Data Personel
+                  Ubah Data Pengguna
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  ID: {activeUser.id} • {activeUser.full_name}
+                  @{activeUser.username} &bull; {activeUser.full_name}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setIsEditModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -958,19 +782,19 @@ export default function UsersPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    NIP
+                    Username
                   </label>
                   <input
                     type="text"
                     required
-                    value={formData.nip}
+                    value={formData.username}
                     onChange={(e) =>
-                      setFormData({ ...formData, nip: e.target.value })
+                      setFormData({ ...formData, username: e.target.value.replace(/\s+/g, "").toLowerCase() })
                     }
-                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-sans font-semibold"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 font-semibold"
                   />
                 </div>
 
@@ -990,7 +814,7 @@ export default function UsersPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Peran &amp; Hak Akses
@@ -1002,11 +826,8 @@ export default function UsersPage() {
                     }
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 cursor-pointer"
                   >
-                    <option value="Admin Utama">Admin Utama</option>
-                    <option value="Admin Sistem">Admin Sistem</option>
-                    <option value="Operator CCTV">Operator CCTV</option>
-                    <option value="Verifikator Tiket">Verifikator Tiket</option>
-                    <option value="Teknisi Lapangan">Teknisi Lapangan</option>
+                    <option value="Operator">Operator</option>
+                    <option value="Administrator">Administrator</option>
                   </select>
                 </div>
 
@@ -1032,31 +853,43 @@ export default function UsersPage() {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Penempatan / Titik Pantau
+                  Kata Sandi Baru (Opsional)
                 </label>
-                <input
-                  type="text"
-                  value={formData.placement}
-                  onChange={(e) =>
-                    setFormData({ ...formData, placement: e.target.value })
-                  }
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-                />
+                <div className="relative">
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    minLength={6}
+                    placeholder="Kosongkan jika tidak ingin mengubah kata sandi"
+                    value={formData.password}
+                    onChange={(e) =>
+                      setFormData({ ...formData, password: e.target.value })
+                    }
+                    className="w-full px-3 py-2 pr-9 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-hidden focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((s) => !s)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
 
               <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-2.5">
                 <button
                   type="button"
                   onClick={() => setIsEditModalOpen(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 transition-colors"
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-colors"
+                  disabled={isSubmitting}
+                  className="px-5 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white shadow-xs transition-colors cursor-pointer"
                 >
-                  Perbarui Data
+                  {isSubmitting ? "Menyimpan..." : "Perbarui Data"}
                 </button>
               </div>
             </form>
@@ -1073,7 +906,7 @@ export default function UsersPage() {
             <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
               <div>
                 <h3 className="font-semibold text-slate-900 text-base">
-                  Log Audit Pegawai
+                  Log Aktivitas Pengguna
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
                   {activeUser.full_name} ({activeUser.role})
@@ -1082,54 +915,35 @@ export default function UsersPage() {
               <button
                 type="button"
                 onClick={() => setIsHistoryModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+                className="text-slate-400 hover:text-slate-600 p-1 rounded-lg cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-6 space-y-4">
-              <div className="relative pl-6 space-y-4 before:absolute before:left-2 before:top-2 before:bottom-2 before:w-0.5 before:bg-slate-200">
-                <div className="relative">
-                  <div className="absolute -left-6 top-1 w-2.5 h-2.5 rounded-full bg-blue-600 ring-4 ring-white" />
-                  <p className="text-xs font-semibold text-slate-800">
-                    Login Sesi Shift
-                  </p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    {activeUser.last_active} • IP: 10.12.44.18
-                  </p>
-                </div>
-
-                <div className="relative">
-                  <div className="absolute -left-6 top-1 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-4 ring-white" />
-                  <p className="text-xs font-semibold text-slate-800">
-                    Verifikasi Pelanggaran Ngetem
-                  </p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    Tervalidasi #VIO-202610-0982 (Plat F 1934 AK)
-                  </p>
-                </div>
-
-                <div className="relative">
-                  <div className="absolute -left-6 top-1 w-2.5 h-2.5 rounded-full bg-slate-300 ring-4 ring-white" />
-                  <p className="text-xs font-semibold text-slate-800">
-                    Pemeriksaan Monitoring CCTV
-                  </p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    Stream aktif pada {activeUser.placement}
-                  </p>
-                </div>
+            <div className="p-6 space-y-3 text-xs">
+              <div className="flex justify-between py-2 border-b border-slate-100">
+                <span className="text-slate-500">Username</span>
+                <span className="font-semibold text-slate-900">@{activeUser.username}</span>
               </div>
-
-              <div className="pt-4 border-t border-slate-100 flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => setIsHistoryModalOpen(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
-                >
-                  Tutup
-                </button>
+              <div className="flex justify-between py-2 border-b border-slate-100">
+                <span className="text-slate-500">Status Sesi</span>
+                <span className="font-semibold text-emerald-600">{activeUser.status}</span>
               </div>
+              <div className="flex justify-between py-2">
+                <span className="text-slate-500">Login Terakhir</span>
+                <span className="font-semibold text-slate-800">{activeUser.last_active}</span>
+              </div>
+            </div>
+
+            <div className="p-4 border-t border-slate-100 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setIsHistoryModalOpen(false)}
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white transition-colors cursor-pointer"
+              >
+                Tutup
+              </button>
             </div>
           </div>
         </div>
@@ -1137,4 +951,3 @@ export default function UsersPage() {
     </div>
   );
 }
-
