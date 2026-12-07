@@ -144,20 +144,38 @@ export default function AnalyticsPage() {
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [pageSize, setPageSize] = useState<number>(10);
 
+  // Backend connectivity & error feedback
+  const [backendError, setBackendError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState<number>(0);
+
   // Modal Detail State
   const [selectedIncident, setSelectedIncident] = useState<RekapItem | null>(null);
+
+  // Fetch helper with IPv4 (127.0.0.1) fallback when localhost hits IPv6 ::1 mismatch on Windows
+  const fetchBackend = async (pathAndQuery: string): Promise<Response> => {
+    const apiUrl = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/+$/, "");
+    try {
+      return await fetch(`${apiUrl}${pathAndQuery}`);
+    } catch (primaryErr) {
+      if (apiUrl.includes("://localhost:")) {
+        const ipv4Url = apiUrl.replace("://localhost:", "://127.0.0.1:");
+        return await fetch(`${ipv4Url}${pathAndQuery}`);
+      }
+      throw primaryErr;
+    }
+  };
 
   // Load backend summary dynamically on period or camera filter change
   useEffect(() => {
     async function fetchAnalytics() {
       try {
-        const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
         const params = new URLSearchParams({
           period: periodTab,
           camera_code: selectedCamera,
         });
-        const res = await fetch(`${apiUrl}/api/analytics/summary?${params.toString()}`);
+        const res = await fetchBackend(`/api/analytics/summary?${params.toString()}`);
         if (res.ok) {
+          setBackendError(null);
           const json = await res.json();
           if (json.date_range_label) {
             setDateRange(json.date_range_label);
@@ -192,14 +210,17 @@ export default function AnalyticsPage() {
           if (Array.isArray(json.weekly_trend)) {
             setWeeklyData(json.weekly_trend);
           }
+        } else {
+          setBackendError(`Backend analitik merespons HTTP ${res.status}. Pastikan server backend berjalan normal.`);
         }
       } catch (err) {
         console.warn("Backend analytics not reached:", err);
+        setBackendError("Tidak dapat terhubung ke server backend (port 8000). Periksa status Uvicorn / CORS.");
       }
     }
 
     fetchAnalytics();
-  }, [periodTab, selectedCamera]);
+  }, [periodTab, selectedCamera, reloadNonce]);
 
   // Sinkronkan filter default tabel rekap saat filter utama diubah
   useEffect(() => {
@@ -212,26 +233,28 @@ export default function AnalyticsPage() {
   useEffect(() => {
     async function fetchRekap() {
       try {
-        const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
         const params = new URLSearchParams({
           period: rekapPeriod,
           camera_code: rekapCamera,
           limit: "500",
           offset: "0",
         });
-        const res = await fetch(`${apiUrl}/api/analytics/rekap?${params.toString()}`);
+        const res = await fetchBackend(`/api/analytics/rekap?${params.toString()}`);
         if (res.ok) {
           const json = await res.json();
           if (Array.isArray(json.data)) {
             setRekapRows(json.data);
           }
+        } else {
+          setBackendError((prev) => prev ?? `Backend rekap merespons HTTP ${res.status}.`);
         }
       } catch (err) {
         console.warn("Backend rekap fetch error:", err);
+        setBackendError((prev) => prev ?? "Tidak dapat terhubung ke server backend (port 8000).");
       }
     }
     fetchRekap();
-  }, [rekapPeriod, rekapCamera]);
+  }, [rekapPeriod, rekapCamera, reloadNonce]);
 
   // Unduh foto bukti langsung sebagai file .jpg (mengatasi cross-origin <a download>)
   const handleDownloadEvidence = async (imageUrl: string, trackId: string) => {
@@ -440,6 +463,26 @@ export default function AnalyticsPage() {
               </button>
             </div>
           </div>
+
+          {backendError && (
+            <div
+              role="alert"
+              className="bg-amber-50 border border-amber-200 text-amber-900 rounded-2xl px-4 py-3 flex items-center justify-between gap-3 print:hidden"
+            >
+              <div className="flex items-center gap-2.5 text-xs font-medium min-w-0">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span className="truncate">{backendError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReloadNonce((n) => n + 1)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold shrink-0 transition-colors cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Muat Ulang</span>
+              </button>
+            </div>
+          )}
 
           {/* =====================================================================
               4 STATS CARDS (ICON BULAT PENUH DI POJOK KANAN ATAS)

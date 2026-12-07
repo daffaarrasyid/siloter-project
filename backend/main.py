@@ -2,6 +2,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime
 import logging
+import threading
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -55,10 +56,21 @@ async def lifespan(app: FastAPI):
     else:
         logger.warning("Supabase credentials not yet provided. Running in offline/mock mode.")
 
-    # Start CCTV camera stream workers
-    logger.info("Starting CCTV camera stream ingestion workers (empang, surken, balaikota)...")
-    stream_manager.initialize_default_cameras()
-    stream_manager.start_all()
+    # Start CCTV camera stream workers in a background thread so HTTP port 8000
+    # becomes ready immediately without waiting on external Supabase/HLS/ONNX I/O.
+    def _init_and_start_streams() -> None:
+        try:
+            logger.info("Starting CCTV camera stream ingestion workers (empang, surken, balaikota)...")
+            stream_manager.initialize_default_cameras()
+            stream_manager.start_all()
+        except Exception as e:
+            logger.error(f"Background stream worker startup failed: {e}", exc_info=True)
+
+    threading.Thread(
+        target=_init_and_start_streams,
+        name="StreamManagerBootstrap",
+        daemon=True,
+    ).start()
 
     yield
 

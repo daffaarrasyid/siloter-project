@@ -727,9 +727,14 @@ class StreamManager:
     def __init__(self):
         self._workers: Dict[str, CameraStreamWorker] = {}
         self._initialized = False
+        self._init_lock = threading.Lock()
 
     def initialize_default_cameras(self) -> None:
         """Initializes workers for the 3 primary cameras defined in PRD and ARCHITECTURE."""
+        with self._init_lock:
+            self._initialize_default_cameras_locked()
+
+    def _initialize_default_cameras_locked(self) -> None:
         if self._initialized:
             return
 
